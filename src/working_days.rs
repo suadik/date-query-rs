@@ -1,10 +1,9 @@
 use jiff::civil::Date;
 
-use crate::calendar::Calendar;
+use crate::calendar::{Calendar, WorkingDay};
 use crate::days::DaySet;
 use crate::error::Error;
 use crate::period::{Period, Periods};
-use crate::schedule::WorkingDay;
 
 /// Counts in working days, which leave out weekends and any holidays you add. Make one with
 /// [`working_days`](crate::working_days()).

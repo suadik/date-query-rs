@@ -146,9 +146,58 @@
 //! - A schedule repeats on the day it starts. Add `.day(31)` to one that starts on 28 February when you mean the end of every month.
 //! - Schedules use the weekend set by `with_weekend`: `local.schedule("2027-01-01", "month", 12)`.
 //!
+//! To repeat on a day of the week in each month, such as payday, use `.on()`:
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! let paydays = dq::schedule("2027-01-01", "month", 3).on("last fri").list()?;
+//! // due 2027-01-29, 2027-02-26 and 2027-03-26
+//! # let dates: Vec<_> = paydays.iter().map(|payday| payday.date.to_string()).collect();
+//! # assert_eq!(dates, ["2027-01-29", "2027-02-26", "2027-03-26"]);
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
+//! `.on()` takes `first`, `second`, `third`, `fourth` or `last`, then a day, `weekday` or `weekend`. The schedule begins on the first such day that is not before its start.
+//!
+//! # Billing periods
+//!
+//! Get the start, end and number of days of each period, for subscriptions and part-month charges.
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! let periods = dq::billing_periods("2027-01-15", "month", 3).list()?;
+//!
+//! for period in &periods {
+//!     println!("{} to {}, {} days", period.start, period.end, period.days);
+//! }
+//! // 2027-01-15 to 2027-02-14, 31 days
+//! // 2027-02-15 to 2027-03-14, 28 days
+//! // 2027-03-15 to 2027-04-14, 31 days
+//! # assert_eq!(periods[2].end.to_string(), "2027-04-14");
+//! # assert_eq!(periods[1].days, 28);
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
+//! # Invoice due dates
+//!
+//! Set your payment terms once, then ask for the due date of each invoice.
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! let terms = dq::payment_terms("30 days")
+//!     .holidays(["2027-02-15"])
+//!     .move_to(dq::WorkingDay::Next);
+//!
+//! terms.due_date("2027-01-15")?;   // 2027-02-16
+//! # assert_eq!(terms.due_date("2027-01-15")?.to_string(), "2027-02-16");
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
+//! Use `"30 days from month end"` to count from the end of the month the invoice is in. Without `.move_to()`, due dates stay where they fall.
+//!
 //! # Working days
 //!
-//! Count in working days for invoices, deliveries and support deadlines.
+//! Count in working days for deliveries and support deadlines.
 //!
 //! ```rust
 //! # use dates_query as dq;
@@ -184,26 +233,33 @@
 
 #![warn(missing_docs)]
 
+mod billing_periods;
 mod calendar;
 mod days;
 mod error;
 mod names;
+mod payment_terms;
 mod period;
 mod query;
+mod repeat;
 mod schedule;
 mod working_days;
 
+pub use billing_periods::{BillingPeriod, BillingPeriods};
+pub use calendar::WorkingDay;
 pub use days::Days;
 pub use error::Error;
 pub use jiff::civil::Date;
+pub use payment_terms::PaymentTerms;
 pub use period::{Period, Periods};
 pub use query::{DayQuery, RangeQuery};
-pub use schedule::{Interval, Schedule, ScheduledDate, WorkingDay};
+pub use repeat::Interval;
+pub use schedule::{Schedule, ScheduledDate};
 pub use working_days::WorkingDays;
 
 use days::{DEFAULT_WEEKEND, DaySet};
 
-/// Starts queries, schedules and working-day counts that use chosen weekend days. Make one with [`with_weekend`].
+/// Starts queries, schedules and the other calculations with chosen weekend days. Make one with [`with_weekend`].
 ///
 /// The default uses Saturday and Sunday, the same as the functions of this crate.
 #[derive(Clone, Copy, Debug)]
@@ -261,6 +317,26 @@ impl DateQuery {
         count: usize,
     ) -> Schedule {
         Schedule::new(start.into(), every.into(), count, self.weekend)
+    }
+
+    /// Split time into billing periods, such as a month each. Finish with
+    /// [`list`](BillingPeriods::list).
+    ///
+    /// `start` is the first day, `every` is how long each period is and `count` is how many to
+    /// return. The weekend makes no difference to them.
+    pub fn billing_periods(
+        &self,
+        start: impl Into<Period>,
+        every: impl Into<Interval>,
+        count: usize,
+    ) -> BillingPeriods {
+        BillingPeriods::new(start.into(), every.into(), count)
+    }
+
+    /// Work out when invoices are due, from `"30 days"` or `"30 days from month end"`. Finish with
+    /// [`due_date`](PaymentTerms::due_date).
+    pub fn payment_terms(&self, terms: impl AsRef<str>) -> PaymentTerms {
+        PaymentTerms::new(terms.as_ref(), self.weekend)
     }
 
     /// Count forward or back in working days, which leave out weekends and any holidays you add.
@@ -328,6 +404,37 @@ pub fn count(days: impl Into<Days>) -> DayQuery<usize> {
 /// ```
 pub fn schedule(start: impl Into<Period>, every: impl Into<Interval>, count: usize) -> Schedule {
     DateQuery::default().schedule(start, every, count)
+}
+
+/// Split time into billing periods, such as a month each. Finish with
+/// [`list`](BillingPeriods::list).
+///
+/// `start` is the first day, `every` is how long each period is and `count` is how many to return.
+///
+/// ```
+/// let periods = dates_query::billing_periods("2027-01-15", "month", 12).list()?;
+/// assert_eq!(periods[0].end.to_string(), "2027-02-14");
+/// assert_eq!(periods[0].days, 31);
+/// # Ok::<(), dates_query::Error>(())
+/// ```
+pub fn billing_periods(
+    start: impl Into<Period>,
+    every: impl Into<Interval>,
+    count: usize,
+) -> BillingPeriods {
+    DateQuery::default().billing_periods(start, every, count)
+}
+
+/// Work out when invoices are due, from `"30 days"` or `"30 days from month end"`. Finish with
+/// [`due_date`](PaymentTerms::due_date).
+///
+/// ```
+/// let terms = dates_query::payment_terms("30 days").move_to(dates_query::WorkingDay::Next);
+/// assert_eq!(terms.due_date("2027-01-15")?.to_string(), "2027-02-15");
+/// # Ok::<(), dates_query::Error>(())
+/// ```
+pub fn payment_terms(terms: impl AsRef<str>) -> PaymentTerms {
+    DateQuery::default().payment_terms(terms)
 }
 
 /// Count forward or back in working days, which leave out weekends and any holidays you add.
