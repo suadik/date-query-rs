@@ -15,10 +15,8 @@ fn main() -> Result<(), dq::Error> {
 
 # Installation
 
-The crate is not on crates.io yet. Until then, add it from GitHub:
-
 ```sh
-cargo add dates-query --git https://github.com/suadik/date-query-rs
+cargo add dates-query
 ```
 
 It needs Rust 1.85 or later.
