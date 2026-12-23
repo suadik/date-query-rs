@@ -127,9 +127,47 @@ Each result has the date by the rule (`due`), the date to use (`date`), and `mov
 - A schedule repeats on the day it starts. Add `.day(31)` to one that starts on 28 February when you mean the end of every month.
 - Schedules use the weekend set by `with_weekend`: `local.schedule("2027-01-01", "month", 12)`.
 
+To repeat on a day of the week in each month, such as payday, use `.on()`:
+
+```rust
+let paydays = dq::schedule("2027-01-01", "month", 3).on("last fri").list()?;
+// due 2027-01-29, 2027-02-26 and 2027-03-26
+```
+
+`.on()` takes `first`, `second`, `third`, `fourth` or `last`, then a day, `weekday` or `weekend`. The schedule begins on the first such day that is not before its start.
+
+# Billing periods
+
+Get the start, end and number of days of each period, for subscriptions and part-month charges.
+
+```rust
+let periods = dq::billing_periods("2027-01-15", "month", 3).list()?;
+
+for period in &periods {
+    println!("{} to {}, {} days", period.start, period.end, period.days);
+}
+// 2027-01-15 to 2027-02-14, 31 days
+// 2027-02-15 to 2027-03-14, 28 days
+// 2027-03-15 to 2027-04-14, 31 days
+```
+
+# Invoice due dates
+
+Set your payment terms once, then ask for the due date of each invoice.
+
+```rust
+let terms = dq::payment_terms("30 days")
+    .holidays(["2027-02-15"])
+    .move_to(dq::WorkingDay::Next);
+
+terms.due_date("2027-01-15")?;   // 2027-02-16
+```
+
+Use `"30 days from month end"` to count from the end of the month the invoice is in. Without `.move_to()`, due dates stay where they fall.
+
 # Working days
 
-Count in working days for invoices, deliveries and support deadlines.
+Count in working days for deliveries and support deadlines.
 
 ```rust
 let work = dq::working_days().holidays(["2026-12-25"]);
@@ -163,10 +201,13 @@ Anything else returns an `Error` that says what is wrong.
 - Results are `Date` values instead of strings.
 - A period that is not recognised returns an error. In the npm package it matches nothing.
 - `dq.schedule({ start, every, count })` is `dq::schedule(start, every, count)`, and its `day` option is `.day(31)`.
+- Its `on` option is `.on("last fri")`.
+- `dq.billingPeriods({ start, every, count })` is `dq::billing_periods(start, every, count)`.
+- `dq.paymentTerms(terms).dueDate(date)` is `dq::payment_terms(terms).due_date(date)`.
 - `.moveTo('next working day')` is `.move_to(WorkingDay::Next)`, and with `sameMonth` it is `.move_within_month(WorkingDay::Next)`.
 - `moved` is a method, `moved()`.
 - `.isWorkingDay()` is `.is_working_day()`, and an invalid working-day holiday is returned as an error by the method that takes a date.
-- Invalid input to a schedule is returned as an error by `.list()`, instead of thrown by the step that has it.
+- Invalid input to a schedule, billing periods or payment terms is returned as an error by `.list()` or `.due_date()`, instead of thrown by the step that has it.
 
 # Development
 

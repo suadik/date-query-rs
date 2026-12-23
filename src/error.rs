@@ -2,13 +2,19 @@ use std::fmt;
 
 use jiff::civil::Date;
 
-/// Why a query, schedule or working-day count could not run.
+/// Why a query, a schedule or another date calculation could not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
-    /// The count of a schedule is 0.
+    /// The billing periods go outside the years 0000 to 9999.
+    BillingPeriodOutOfRange,
+    /// A schedule was given both a day of the month and a day of the week to repeat on.
+    DayAndWeekday,
+    /// The due date is outside the years 0000 to 9999.
+    DueDateOutOfRange,
+    /// The count of a schedule or of billing periods is 0.
     InvalidCount,
-    /// The date to count working days from is not a date that exists.
+    /// The date to count from, or the date on an invoice, is not a date that exists.
     InvalidDate,
     /// The text is not a day of the week, `"weekday"` or `"weekend"`.
     InvalidDay(String),
@@ -27,8 +33,12 @@ pub enum Error {
         /// The last date of the range.
         end: Date,
     },
-    /// The start of a schedule is not a date that exists.
+    /// The start of a schedule or of billing periods is not a date that exists.
     InvalidStart,
+    /// The text is not payment terms, such as `"30 days"` or `"30 days from month end"`.
+    InvalidTerms(String),
+    /// The text is not a day of the week in a month, such as `"last fri"` or `"2nd tue"`.
+    InvalidWeekday(String),
     /// The weekend is empty or takes up the whole week.
     InvalidWeekend,
     /// Every day in the month of this date is a weekend or holiday, so it can't move within it.
@@ -44,6 +54,8 @@ pub enum Error {
     },
     /// A day of the month was given to a schedule that repeats every few days or weeks.
     UnusedDayOfMonth,
+    /// A day of the week in a month was given to a schedule that repeats every few days or weeks.
+    UnusedWeekday,
     /// There is no such working day in the years 0000 to 9999.
     WorkingDayOutOfRange,
 }
@@ -51,6 +63,13 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::BillingPeriodOutOfRange => {
+                f.write_str("billing periods go outside the years 0000 to 9999")
+            }
+            Self::DayAndWeekday => f.write_str("use day or on, not both"),
+            Self::DueDateOutOfRange => {
+                f.write_str("due date goes outside the years 0000 to 9999")
+            }
             Self::InvalidCount => f.write_str("count should be 1 or more"),
             Self::InvalidDate => f.write_str(r#"date should be a date such as "2027-01-31""#),
             Self::InvalidDay(day) => {
@@ -78,6 +97,14 @@ impl fmt::Display for Error {
                 )
             }
             Self::InvalidStart => f.write_str(r#"start should be a date such as "2027-01-31""#),
+            Self::InvalidTerms(terms) => write!(
+                f,
+                r#"invalid terms {terms:?}, use "30 days" or "30 days from month end""#
+            ),
+            Self::InvalidWeekday(weekday) => write!(
+                f,
+                r#"invalid day {weekday:?}, use "first", "second", "third", "fourth" or "last" and a day, such as "last fri""#
+            ),
             Self::InvalidWeekend => {
                 f.write_str("weekend should have at least one day and leave at least one weekday")
             }
@@ -92,6 +119,7 @@ impl fmt::Display for Error {
                 "start {start} should fall on day {day}, or on the last day of a shorter month"
             ),
             Self::UnusedDayOfMonth => f.write_str("day only works with months and years"),
+            Self::UnusedWeekday => f.write_str("on only works with months and years"),
             Self::WorkingDayOutOfRange => {
                 f.write_str("no such working day in the years 0000 to 9999")
             }

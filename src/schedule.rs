@@ -1,95 +1,10 @@
 use jiff::civil::Date;
-use jiff::{Span as Duration, ToSpan};
 
-use crate::calendar::Calendar;
+use crate::calendar::{Calendar, Move, WorkingDay};
 use crate::days::DaySet;
 use crate::error::Error;
 use crate::period::{Period, Periods};
-
-/// How often a schedule repeats: `"day"`, `"week"`, `"month"`, `"year"`, or several, such as
-/// `"2 weeks"`.
-///
-/// You don't need to make this type yourself, because [`schedule`](crate::schedule()) accepts
-/// strings.
-#[derive(Clone, Debug)]
-pub struct Interval(Result<Step, Error>);
-
-#[derive(Clone, Copy, Debug)]
-enum Step {
-    Days(i64),
-    Months(i64),
-}
-
-impl From<&str> for Interval {
-    fn from(text: &str) -> Self {
-        Self(parse_step(text).ok_or_else(|| Error::InvalidInterval(text.to_owned())))
-    }
-}
-
-impl From<&String> for Interval {
-    fn from(text: &String) -> Self {
-        Self::from(text.as_str())
-    }
-}
-
-impl From<String> for Interval {
-    fn from(text: String) -> Self {
-        Self::from(text.as_str())
-    }
-}
-
-fn parse_step(text: &str) -> Option<Step> {
-    let (amount, unit) = match text.split_once(' ') {
-        Some((amount, unit)) => (parse_amount(amount)?, unit),
-        None => (1, text),
-    };
-
-    match unit.strip_suffix('s').unwrap_or(unit) {
-        "day" => Some(Step::Days(amount)),
-        "week" => Some(Step::Days(amount.saturating_mul(7))),
-        "month" => Some(Step::Months(amount)),
-        "year" => Some(Step::Months(amount.saturating_mul(12))),
-        _ => None,
-    }
-}
-
-fn parse_amount(text: &str) -> Option<i64> {
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    // A number too large for the type is also too large for the calendar, which `list` reports.
-    let amount = text.parse().unwrap_or(i64::MAX);
-    (amount >= 1).then_some(amount)
-}
-
-/// Which working day to move a date to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WorkingDay {
-    /// The first working day after the date.
-    Next,
-    /// The last working day before the date.
-    Previous,
-}
-
-impl WorkingDay {
-    fn opposite(self) -> Self {
-        match self {
-            Self::Next => Self::Previous,
-            Self::Previous => Self::Next,
-        }
-    }
-
-    /// The day after or before a date, or `None` outside the years 0000 to 9999.
-    pub(crate) fn step(self, date: Date) -> Option<Date> {
-        match self {
-            Self::Next => date.tomorrow(),
-            Self::Previous => date.yesterday(),
-        }
-        .ok()
-        // Input has years from 0000, so results keep to them too.
-        .filter(|date| date.year() >= 0)
-    }
-}
+use crate::repeat::{Interval, Repeat};
 
 /// One date of a schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -112,7 +27,7 @@ impl ScheduledDate {
 #[derive(Clone, Copy, Debug)]
 enum DaysOff {
     Keep,
-    Move { to: WorkingDay, same_month: bool },
+    Move(Move),
     Skip,
     SkipHolidays,
 }
@@ -127,10 +42,8 @@ pub struct Schedule(Result<Plan, Error>);
 
 #[derive(Clone, Debug)]
 struct Plan {
-    start: Date,
-    step: Step,
+    repeat: Repeat,
     count: usize,
-    day_of_month: i8,
     calendar: Calendar,
     days_off: DaysOff,
 }
@@ -149,7 +62,24 @@ impl Schedule {
     /// # Ok::<(), dates_query::Error>(())
     /// ```
     pub fn day(&self, day: u8) -> Self {
-        self.change(|plan| plan.set_day(day))
+        self.change(|plan| plan.repeat.set_day(day))
+    }
+
+    /// Repeat on a day of the week in each month: `"last fri"`, `"2nd tue"` or `"first weekday"`.
+    ///
+    /// Use `"first"`, `"second"`, `"third"`, `"fourth"` or `"last"`, or `"1st"` to `"4th"`. The
+    /// schedule begins on the first such day that is not before its start.
+    ///
+    /// ```
+    /// let paydays = dates_query::schedule("2027-01-01", "month", 3).on("last fri").list()?;
+    /// assert_eq!(paydays[0].date.to_string(), "2027-01-29");
+    /// # Ok::<(), dates_query::Error>(())
+    /// ```
+    pub fn on(&self, weekday: impl AsRef<str>) -> Self {
+        self.change(|plan| {
+            let weekend = plan.calendar.weekend();
+            plan.repeat.set_weekday(weekday.as_ref(), weekend)
+        })
     }
 
     /// Add holidays. Whole months and years work too. They matter once the schedule moves or
@@ -160,19 +90,19 @@ impl Schedule {
 
     /// Move dates that fall on a weekend or holiday.
     pub fn move_to(&self, day: WorkingDay) -> Self {
-        self.on_days_off(DaysOff::Move {
+        self.on_days_off(DaysOff::Move(Move {
             to: day,
             same_month: false,
-        })
+        }))
     }
 
     /// Move dates that fall on a weekend or holiday, but keep them in the same month. A date that
     /// would leave its month moves the other way.
     pub fn move_within_month(&self, day: WorkingDay) -> Self {
-        self.on_days_off(DaysOff::Move {
+        self.on_days_off(DaysOff::Move(Move {
             to: day,
             same_month: true,
-        })
+        }))
     }
 
     /// Drop dates that fall on a weekend or holiday, and add dates at the end to keep the count.
@@ -209,39 +139,17 @@ impl Schedule {
 
 impl Plan {
     fn new(start: Period, every: Interval, count: usize, weekend: DaySet) -> Result<Self, Error> {
-        let start = start.date().ok_or(Error::InvalidStart)?;
-        let step = every.0?;
+        let repeat = Repeat::new(start, every)?;
         if count == 0 {
             return Err(Error::InvalidCount);
         }
 
         Ok(Self {
-            start,
-            step,
+            repeat,
             count,
-            day_of_month: start.day(),
             calendar: Calendar::new(weekend),
             days_off: DaysOff::Keep,
         })
-    }
-
-    fn set_day(&mut self, day: u8) -> Result<(), Error> {
-        if matches!(self.step, Step::Days(_)) {
-            return Err(Error::UnusedDayOfMonth);
-        }
-        let day_of_month = i8::try_from(day)
-            .ok()
-            .filter(|day| (1..=31).contains(day))
-            .ok_or(Error::InvalidDayOfMonth(day))?;
-        if self.start.day() != day_of_month.min(self.start.days_in_month()) {
-            return Err(Error::StartNotOnDay {
-                start: self.start,
-                day,
-            });
-        }
-
-        self.day_of_month = day_of_month;
-        Ok(())
     }
 
     fn dates(&self) -> Result<Vec<ScheduledDate>, Error> {
@@ -249,7 +157,7 @@ impl Plan {
         let mut index = 0;
 
         while dates.len() < self.count {
-            let due = self.due_date(index).ok_or(Error::ScheduleOutOfRange)?;
+            let due = self.repeat.date(index).ok_or(Error::ScheduleOutOfRange)?;
             if let Some(date) = self.adjust(due)? {
                 dates.push(ScheduledDate { due, date });
             }
@@ -258,54 +166,15 @@ impl Plan {
         Ok(dates)
     }
 
-    /// The due date at a position, counting from 0, or `None` when it is outside the calendar.
-    fn due_date(&self, index: i64) -> Option<Date> {
-        match self.step {
-            Step::Days(days) => {
-                let days = Duration::new().try_days(index.checked_mul(days)?).ok()?;
-                self.start.checked_add(days).ok()
-            }
-            Step::Months(months) => {
-                // Counting from the start each time keeps the 31st after a shorter month.
-                let months = Duration::new()
-                    .try_months(index.checked_mul(months)?)
-                    .ok()?;
-                let first = self.start.first_of_month().checked_add(months).ok()?;
-                let day = self.day_of_month.min(first.days_in_month());
-                first.checked_add((day - 1).days()).ok()
-            }
-        }
-    }
-
     /// The date to use for a due date, or `None` to skip it.
     fn adjust(&self, due: Date) -> Result<Option<Date>, Error> {
         match self.days_off {
             DaysOff::Skip if self.calendar.is_day_off(due) => Ok(None),
             DaysOff::SkipHolidays if self.calendar.is_holiday(due) => Ok(None),
             DaysOff::Keep | DaysOff::Skip | DaysOff::SkipHolidays => Ok(Some(due)),
-            DaysOff::Move { to, same_month } => {
-                let is_allowed =
-                    |date: &Date| !same_month || date.first_of_month() == due.first_of_month();
-
-                let date = self.find_working_day(due, to)?;
-                if is_allowed(&date) {
-                    return Ok(Some(date));
-                }
-                let other = self.find_working_day(due, to.opposite())?;
-                if is_allowed(&other) {
-                    Ok(Some(other))
-                } else {
-                    Err(Error::NoWorkingDayInMonth(due))
-                }
-            }
+            DaysOff::Move(move_to) => move_to
+                .apply(due, &self.calendar, Error::ScheduleOutOfRange)
+                .map(Some),
         }
-    }
-
-    /// The date itself when it is a working day, or else the nearest one in a direction.
-    fn find_working_day(&self, mut date: Date, direction: WorkingDay) -> Result<Date, Error> {
-        while self.calendar.is_day_off(date) {
-            date = direction.step(date).ok_or(Error::ScheduleOutOfRange)?;
-        }
-        Ok(date)
     }
 }
