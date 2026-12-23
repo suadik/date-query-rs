@@ -1,0 +1,16 @@
+[package]
+name = "dates-query"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["Abdul Suadik Mohammed"]
+description = "Query dates in plain words, such as the last Friday in December 2026"
+license = "MIT"
+repository = "https://github.com/suadik/date-query-rs"
+keywords = ["date", "calendar", "weekday", "query"]
+categories = ["date-and-time"]
+exclude = [".github"]
+
+[dependencies]
+# Only calendar dates are needed, so time zone support is left out.
+jiff = { version = "1.1", default-features = false }
