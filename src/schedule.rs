@@ -1,9 +1,10 @@
 use jiff::civil::Date;
 use jiff::{Span as Duration, ToSpan};
 
+use crate::calendar::Calendar;
 use crate::days::DaySet;
 use crate::error::Error;
-use crate::period::{Period, Periods, Span};
+use crate::period::{Period, Periods};
 
 /// How often a schedule repeats: `"day"`, `"week"`, `"month"`, `"year"`, or several, such as
 /// `"2 weeks"`.
@@ -77,6 +78,17 @@ impl WorkingDay {
             Self::Previous => Self::Next,
         }
     }
+
+    /// The day after or before a date, or `None` outside the years 0000 to 9999.
+    pub(crate) fn step(self, date: Date) -> Option<Date> {
+        match self {
+            Self::Next => date.tomorrow(),
+            Self::Previous => date.yesterday(),
+        }
+        .ok()
+        // Input has years from 0000, so results keep to them too.
+        .filter(|date| date.year() >= 0)
+    }
 }
 
 /// One date of a schedule.
@@ -119,8 +131,7 @@ struct Plan {
     step: Step,
     count: usize,
     day_of_month: i8,
-    weekend: DaySet,
-    holidays: Vec<Span>,
+    calendar: Calendar,
     days_off: DaysOff,
 }
 
@@ -144,10 +155,7 @@ impl Schedule {
     /// Add holidays. Whole months and years work too. They matter once the schedule moves or
     /// skips dates.
     pub fn holidays(&self, periods: impl Into<Periods>) -> Self {
-        self.change(|plan| {
-            plan.holidays.extend(periods.into().spans()?);
-            Ok(())
-        })
+        self.change(|plan| plan.calendar.add_holidays(periods.into()))
     }
 
     /// Move dates that fall on a weekend or holiday.
@@ -212,8 +220,7 @@ impl Plan {
             step,
             count,
             day_of_month: start.day(),
-            weekend,
-            holidays: Vec::new(),
+            calendar: Calendar::new(weekend),
             days_off: DaysOff::Keep,
         })
     }
@@ -273,8 +280,8 @@ impl Plan {
     /// The date to use for a due date, or `None` to skip it.
     fn adjust(&self, due: Date) -> Result<Option<Date>, Error> {
         match self.days_off {
-            DaysOff::Skip if self.is_day_off(due) => Ok(None),
-            DaysOff::SkipHolidays if self.is_holiday(due) => Ok(None),
+            DaysOff::Skip if self.calendar.is_day_off(due) => Ok(None),
+            DaysOff::SkipHolidays if self.calendar.is_holiday(due) => Ok(None),
             DaysOff::Keep | DaysOff::Skip | DaysOff::SkipHolidays => Ok(Some(due)),
             DaysOff::Move { to, same_month } => {
                 let is_allowed =
@@ -296,24 +303,9 @@ impl Plan {
 
     /// The date itself when it is a working day, or else the nearest one in a direction.
     fn find_working_day(&self, mut date: Date, direction: WorkingDay) -> Result<Date, Error> {
-        while self.is_day_off(date) {
-            date = match direction {
-                WorkingDay::Next => date.tomorrow(),
-                WorkingDay::Previous => date.yesterday(),
-            }
-            .ok()
-            // Input has years from 0000, so moved dates keep to them too.
-            .filter(|date| date.year() >= 0)
-            .ok_or(Error::ScheduleOutOfRange)?;
+        while self.calendar.is_day_off(date) {
+            date = direction.step(date).ok_or(Error::ScheduleOutOfRange)?;
         }
         Ok(date)
-    }
-
-    fn is_day_off(&self, date: Date) -> bool {
-        self.weekend.contains(date) || self.is_holiday(date)
-    }
-
-    fn is_holiday(&self, date: Date) -> bool {
-        self.holidays.iter().any(|span| span.contains(date))
     }
 }

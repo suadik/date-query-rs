@@ -2,12 +2,14 @@ use std::fmt;
 
 use jiff::civil::Date;
 
-/// Why a query or schedule could not run.
+/// Why a query, schedule or working-day count could not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
     /// The count of a schedule is 0.
     InvalidCount,
+    /// The date to count working days from is not a date that exists.
+    InvalidDate,
     /// The text is not a day of the week, `"weekday"` or `"weekend"`.
     InvalidDay(String),
     /// The day of the month is not from 1 to 31.
@@ -16,7 +18,7 @@ pub enum Error {
     InvalidInterval(String),
     /// `nth` was given 0. It counts from 1.
     InvalidNth,
-    /// The text is not a year, a month or a date that exists.
+    /// The text is not a year, a half-year, a quarter, a month or a date that exists.
     InvalidPeriod(String),
     /// The range ends before it starts.
     InvalidRange {
@@ -42,12 +44,15 @@ pub enum Error {
     },
     /// A day of the month was given to a schedule that repeats every few days or weeks.
     UnusedDayOfMonth,
+    /// There is no such working day in the years 0000 to 9999.
+    WorkingDayOutOfRange,
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidCount => f.write_str("count should be 1 or more"),
+            Self::InvalidDate => f.write_str(r#"date should be a date such as "2027-01-31""#),
             Self::InvalidDay(day) => {
                 write!(
                     f,
@@ -87,6 +92,9 @@ impl fmt::Display for Error {
                 "start {start} should fall on day {day}, or on the last day of a shorter month"
             ),
             Self::UnusedDayOfMonth => f.write_str("day only works with months and years"),
+            Self::WorkingDayOutOfRange => {
+                f.write_str("no such working day in the years 0000 to 9999")
+            }
         }
     }
 }

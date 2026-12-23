@@ -45,7 +45,16 @@ dq::all("tue").from("feb 2019").to("jun 2020")?;
 dq::all("tue").from("2020-03-10").to("2020-04-02")?;
 ```
 
-Both ends are included. You can mix dates, months and years.
+Both ends are included. You can mix dates, months, quarters and years.
+
+**A quarter or half-year**
+
+```rust
+let friday = dq::last("fri").within("q1 2027")?;    // 2027-03-26
+let mondays = dq::count("mon").within("h1 2027")?;  // 26
+```
+
+Quarters and half-years follow the calendar, so `q1` is January to March.
 
 **First, last or nth date**
 
@@ -90,7 +99,7 @@ let working_days = dq::count("weekday").except(holidays).within("dec 2026")?;
 assert_eq!(working_days, 21);
 ```
 
-`except` works with every query and also accepts months and years.
+`except` works with every query and also accepts months, quarters, half-years and years.
 
 # Schedules
 
@@ -118,12 +127,30 @@ Each result has the date by the rule (`due`), the date to use (`date`), and `mov
 - A schedule repeats on the day it starts. Add `.day(31)` to one that starts on 28 February when you mean the end of every month.
 - Schedules use the weekend set by `with_weekend`: `local.schedule("2027-01-01", "month", 12)`.
 
+# Working days
+
+Count in working days for invoices, deliveries and support deadlines.
+
+```rust
+let work = dq::working_days().holidays(["2026-12-25"]);
+
+work.add("2026-12-23", 5)?;           // 2026-12-31
+work.add("2026-12-31", -5)?;          // 2026-12-23
+work.next("2026-12-24")?;             // 2026-12-28
+work.previous("2026-12-28")?;         // 2026-12-24
+work.is_working_day("2026-12-25")?;   // false
+```
+
+Counting starts on the day after the date you pass. Working days use the weekend set by `with_weekend`: `local.working_days()`.
+
 # Accepted input
 
 | Input | Examples |
 | --- | --- |
 | Day | `"tue"`, `"Tue"`, `"Tuesday"`, `"weekday"`, `"weekend"`, or a list such as `["mon", "wed"]` |
 | Year | `"2020"`, `2020` |
+| Half-year | `"h1 2020"`, `"H2 2020"` |
+| Quarter | `"q1 2020"`, `"Q4 2020"` |
 | Month | `"mar 2020"`, `"Mar 2020"`, `"March 2020"` |
 | Date | `"2020-03-10"`, or a `Date` |
 
@@ -134,10 +161,11 @@ Anything else returns an `Error` that says what is wrong.
 - `in` is a reserved word in Rust, so `.in("dec 2026")` is `.within("dec 2026")`.
 - There is no `get`: `dq.get.all("tue")` is `dq::all("tue")`.
 - Results are `Date` values instead of strings.
-- A month, year or date that is not recognised returns an error. In the npm package it matches nothing.
+- A period that is not recognised returns an error. In the npm package it matches nothing.
 - `dq.schedule({ start, every, count })` is `dq::schedule(start, every, count)`, and its `day` option is `.day(31)`.
 - `.moveTo('next working day')` is `.move_to(WorkingDay::Next)`, and with `sameMonth` it is `.move_within_month(WorkingDay::Next)`.
 - `moved` is a method, `moved()`.
+- `.isWorkingDay()` is `.is_working_day()`, and an invalid working-day holiday is returned as an error by the method that takes a date.
 - Invalid input to a schedule is returned as an error by `.list()`, instead of thrown by the step that has it.
 
 # Development

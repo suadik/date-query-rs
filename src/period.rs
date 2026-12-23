@@ -1,7 +1,7 @@
 use jiff::civil::Date;
 
 use crate::error::Error;
-use crate::names::month_number;
+use crate::names::month_range;
 
 /// The first and last date of a period.
 #[derive(Clone, Copy, Debug)]
@@ -16,10 +16,11 @@ impl Span {
     }
 }
 
-/// A year, a month or a single date.
+/// A year, a half-year, a quarter, a month or a single date.
 ///
 /// You don't need to make this type yourself, because the queries accept a year (`2020` or
-/// `"2020"`), a month (`"mar 2020"` or `"March 2020"`), a date (`"2020-03-10"`) or a [`Date`].
+/// `"2020"`), a half-year (`"h1 2020"`), a quarter (`"q1 2020"`), a month (`"mar 2020"` or
+/// `"March 2020"`), a date (`"2020-03-10"`) or a [`Date`].
 #[derive(Clone, Debug)]
 pub struct Period(Result<Span, Error>);
 
@@ -54,10 +55,11 @@ fn parse(text: &str) -> Option<Span> {
             })
         }
         (Some(month), Some(year), None) => {
-            let first = Date::new(parse_number(year, 4)?, month_number(month)?, 1).ok()?;
+            let year = parse_number(year, 4)?;
+            let (first, last) = month_range(month)?;
             Some(Span {
-                first,
-                last: first.last_of_month(),
+                first: Date::new(year, first, 1).ok()?,
+                last: Date::new(year, last, 1).ok()?.last_of_month(),
             })
         }
         _ => None,
