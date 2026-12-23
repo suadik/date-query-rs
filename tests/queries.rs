@@ -81,6 +81,39 @@ fn months_and_years_match_the_calendar() {
 }
 
 #[test]
+fn quarters_and_half_years_match_the_calendar() {
+    let periods = [
+        ("q1", 0, 2),
+        ("q2", 3, 5),
+        ("q3", 6, 8),
+        ("q4", 9, 11),
+        ("h1", 0, 5),
+        ("h2", 6, 11),
+    ];
+    for year in [2024, 2026] {
+        for (name, first, last) in periods {
+            for day in DAYS {
+                let dates = expected(&[day], (year, first), (year, last));
+                for name in [name.to_owned(), name.to_uppercase()] {
+                    let found = dq::all(day).within(format!("{name} {year}")).unwrap();
+                    assert_eq!(texts(found), dates);
+                }
+            }
+        }
+    }
+
+    let mondays = dq::all("mon");
+    assert_eq!(
+        mondays.from("q4 2026").to("h1 2027"),
+        mondays.from("oct 2026").to("jun 2027")
+    );
+    assert_eq!(
+        mondays.except("q1 2027").within("h1 2027"),
+        mondays.within("q2 2027")
+    );
+}
+
+#[test]
 fn ranges_match_the_calendar() {
     let query = dq::all("tue");
 
@@ -352,6 +385,12 @@ fn rejects_invalid_periods() {
         "-2020-01-01",
         "2020-03-10-1",
         "２０２０",
+        "q0 2020",
+        "q5 2020",
+        "h3 2020",
+        "q 2020",
+        "q1",
+        "q1 20",
     ];
     for period in periods {
         let error = Error::InvalidPeriod(period.into());

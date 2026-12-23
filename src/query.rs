@@ -41,7 +41,8 @@ impl<T> DayQuery<T> {
         Self(Err(error))
     }
 
-    /// Search one year (`2020`), one month (`"mar 2020"`) or one date (`"2020-03-10"`).
+    /// Search one year (`2020`), one half-year (`"h1 2020"`), one quarter (`"q1 2020"`), one month
+    /// (`"mar 2020"`) or one date (`"2020-03-10"`).
     pub fn within(&self, period: impl Into<Period>) -> Result<T, Error> {
         let search = self.0.as_ref().map_err(Error::clone)?;
         Ok(search.run(period.into().span()?))

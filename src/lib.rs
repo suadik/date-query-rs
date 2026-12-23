@@ -42,7 +42,20 @@
 //! # Ok::<(), dq::Error>(())
 //! ```
 //!
-//! Both ends are included. You can mix dates, months and years.
+//! Both ends are included. You can mix dates, months, quarters and years.
+//!
+//! **A quarter or half-year**
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! let friday = dq::last("fri").within("q1 2027")?;    // 2027-03-26
+//! let mondays = dq::count("mon").within("h1 2027")?;  // 26
+//! # assert_eq!(friday.unwrap().to_string(), "2027-03-26");
+//! # assert_eq!(mondays, 26);
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
+//! Quarters and half-years follow the calendar, so `q1` is January to March.
 //!
 //! **First, last or nth date**
 //!
@@ -101,7 +114,7 @@
 //! # Ok::<(), dq::Error>(())
 //! ```
 //!
-//! `except` works with every query and also accepts months and years.
+//! `except` works with every query and also accepts months, quarters, half-years and years.
 //!
 //! # Schedules
 //!
@@ -133,12 +146,37 @@
 //! - A schedule repeats on the day it starts. Add `.day(31)` to one that starts on 28 February when you mean the end of every month.
 //! - Schedules use the weekend set by `with_weekend`: `local.schedule("2027-01-01", "month", 12)`.
 //!
+//! # Working days
+//!
+//! Count in working days for invoices, deliveries and support deadlines.
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! let work = dq::working_days().holidays(["2026-12-25"]);
+//!
+//! work.add("2026-12-23", 5)?;           // 2026-12-31
+//! work.add("2026-12-31", -5)?;          // 2026-12-23
+//! work.next("2026-12-24")?;             // 2026-12-28
+//! work.previous("2026-12-28")?;         // 2026-12-24
+//! work.is_working_day("2026-12-25")?;   // false
+//! # assert_eq!(work.add("2026-12-23", 5)?.to_string(), "2026-12-31");
+//! # assert_eq!(work.add("2026-12-31", -5)?.to_string(), "2026-12-23");
+//! # assert_eq!(work.next("2026-12-24")?.to_string(), "2026-12-28");
+//! # assert_eq!(work.previous("2026-12-28")?.to_string(), "2026-12-24");
+//! # assert!(!work.is_working_day("2026-12-25")?);
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
+//! Counting starts on the day after the date you pass. Working days use the weekend set by `with_weekend`: `local.working_days()`.
+//!
 //! # Accepted input
 //!
 //! | Input | Examples |
 //! | --- | --- |
 //! | Day | `"tue"`, `"Tue"`, `"Tuesday"`, `"weekday"`, `"weekend"`, or a list such as `["mon", "wed"]` |
 //! | Year | `"2020"`, `2020` |
+//! | Half-year | `"h1 2020"`, `"H2 2020"` |
+//! | Quarter | `"q1 2020"`, `"Q4 2020"` |
 //! | Month | `"mar 2020"`, `"Mar 2020"`, `"March 2020"` |
 //! | Date | `"2020-03-10"`, or a `Date` |
 //!
@@ -146,12 +184,14 @@
 
 #![warn(missing_docs)]
 
+mod calendar;
 mod days;
 mod error;
 mod names;
 mod period;
 mod query;
 mod schedule;
+mod working_days;
 
 pub use days::Days;
 pub use error::Error;
@@ -159,10 +199,11 @@ pub use jiff::civil::Date;
 pub use period::{Period, Periods};
 pub use query::{DayQuery, RangeQuery};
 pub use schedule::{Interval, Schedule, ScheduledDate, WorkingDay};
+pub use working_days::WorkingDays;
 
 use days::{DEFAULT_WEEKEND, DaySet};
 
-/// Starts queries and schedules that use chosen weekend days. Make one with [`with_weekend`].
+/// Starts queries, schedules and working-day counts that use chosen weekend days. Make one with [`with_weekend`].
 ///
 /// The default uses Saturday and Sunday, the same as the functions of this crate.
 #[derive(Clone, Copy, Debug)]
@@ -220,6 +261,11 @@ impl DateQuery {
         count: usize,
     ) -> Schedule {
         Schedule::new(start.into(), every.into(), count, self.weekend)
+    }
+
+    /// Count forward or back in working days, which leave out weekends and any holidays you add.
+    pub fn working_days(&self) -> WorkingDays {
+        WorkingDays::new(self.weekend)
     }
 
     fn query<T>(
@@ -282,6 +328,17 @@ pub fn count(days: impl Into<Days>) -> DayQuery<usize> {
 /// ```
 pub fn schedule(start: impl Into<Period>, every: impl Into<Interval>, count: usize) -> Schedule {
     DateQuery::default().schedule(start, every, count)
+}
+
+/// Count forward or back in working days, which leave out weekends and any holidays you add.
+///
+/// ```
+/// let work = dates_query::working_days().holidays("2026-12-25");
+/// assert_eq!(work.add("2026-12-23", 5)?.to_string(), "2026-12-31");
+/// # Ok::<(), dates_query::Error>(())
+/// ```
+pub fn working_days() -> WorkingDays {
+    DateQuery::default().working_days()
 }
 
 /// Use other weekend days, such as `["fri", "sat"]`. `"weekday"` becomes every other day.
