@@ -27,6 +27,12 @@ impl Period {
     pub(crate) fn span(self) -> Result<Span, Error> {
         self.0
     }
+
+    /// The date, or `None` when this is a month, a year or not recognised.
+    pub(crate) fn date(self) -> Option<Date> {
+        let span = self.0.ok()?;
+        (span.first == span.last).then_some(span.first)
+    }
 }
 
 fn parse(text: &str) -> Option<Span> {
@@ -110,10 +116,11 @@ impl From<Date> for Period {
     }
 }
 
-/// One period, or a list of them, to leave out of a query.
+/// One period, or a list of them, to leave out of a query or to add as holidays.
 ///
-/// You don't need to make this type yourself, because [`except`](crate::DayQuery::except) accepts
-/// anything that a [`Period`] can be made from, and arrays, slices and vectors of those.
+/// You don't need to make this type yourself, because [`except`](crate::DayQuery::except) and
+/// [`holidays`](crate::Schedule::holidays) accept anything that a [`Period`] can be made from, and
+/// arrays, slices and vectors of those.
 #[derive(Clone, Debug)]
 pub struct Periods(Vec<Period>);
 
