@@ -103,6 +103,36 @@
 //!
 //! `except` works with every query and also accepts months and years.
 //!
+//! # Schedules
+//!
+//! Repeat a date for loan repayments, payroll or subscriptions, and choose what happens on weekends and holidays. Give the first date, how often it repeats and how many dates you want.
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! use dq::WorkingDay;
+//!
+//! let payments = dq::schedule("2027-01-31", "month", 6)
+//!     .holidays(["2027-05-31"])
+//!     .move_to(WorkingDay::Next)
+//!     .list()?;
+//!
+//! for payment in &payments {
+//!     println!("{}", payment.date); // 2027-02-01, 2027-03-01, 2027-03-31, 2027-04-30, 2027-06-01, 2027-06-30
+//! }
+//! # let dates: Vec<_> = payments.iter().map(|payment| payment.date.to_string()).collect();
+//! # assert_eq!(dates, ["2027-02-01", "2027-03-01", "2027-03-31", "2027-04-30", "2027-06-01", "2027-06-30"]);
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
+//! Each result has the date by the rule (`due`), the date to use (`date`), and `moved()`, which tells whether they differ.
+//!
+//! - The interval is `"day"`, `"week"`, `"month"`, `"year"`, or several, such as `"2 weeks"`. A month without the day uses its last day.
+//! - `.move_to(WorkingDay::Previous)` moves dates back instead. `.move_within_month()` does the same as `.move_to()`, but a date that would leave its month moves the other way.
+//! - `.skip_days_off()` drops weekends and holidays and adds dates at the end to keep the count. `.skip_holidays()` drops only holidays.
+//! - With none of these, dates stay where they fall.
+//! - A schedule repeats on the day it starts. Add `.day(31)` to one that starts on 28 February when you mean the end of every month.
+//! - Schedules use the weekend set by `with_weekend`: `local.schedule("2027-01-01", "month", 12)`.
+//!
 //! # Accepted input
 //!
 //! | Input | Examples |
@@ -121,16 +151,18 @@ mod error;
 mod names;
 mod period;
 mod query;
+mod schedule;
 
 pub use days::Days;
 pub use error::Error;
 pub use jiff::civil::Date;
 pub use period::{Period, Periods};
 pub use query::{DayQuery, RangeQuery};
+pub use schedule::{Interval, Schedule, ScheduledDate, WorkingDay};
 
 use days::{DEFAULT_WEEKEND, DaySet};
 
-/// Starts queries that use chosen weekend days. Make one with [`with_weekend`].
+/// Starts queries and schedules that use chosen weekend days. Make one with [`with_weekend`].
 ///
 /// The default uses Saturday and Sunday, the same as the functions of this crate.
 #[derive(Clone, Copy, Debug)]
@@ -177,6 +209,19 @@ impl DateQuery {
         self.query(days, |dates| dates.count())
     }
 
+    /// Repeat a date, such as a payment every month. Finish with [`list`](Schedule::list).
+    ///
+    /// `start` is the first date, `every` is how often it repeats and `count` is how many dates to
+    /// return.
+    pub fn schedule(
+        &self,
+        start: impl Into<Period>,
+        every: impl Into<Interval>,
+        count: usize,
+    ) -> Schedule {
+        Schedule::new(start.into(), every.into(), count, self.weekend)
+    }
+
     fn query<T>(
         &self,
         days: impl Into<Days>,
@@ -218,6 +263,25 @@ pub fn nth(n: usize, days: impl Into<Days>) -> DayQuery<Option<Date>> {
 /// Count the matching dates.
 pub fn count(days: impl Into<Days>) -> DayQuery<usize> {
     DateQuery::default().count(days)
+}
+
+/// Repeat a date, such as a payment every month. Finish with [`list`](Schedule::list).
+///
+/// `start` is the first date, `every` is how often it repeats and `count` is how many dates to
+/// return.
+///
+/// ```
+/// use dates_query::WorkingDay;
+///
+/// let payments = dates_query::schedule("2027-01-31", "month", 12)
+///     .move_to(WorkingDay::Next)
+///     .list()?;
+/// assert_eq!(payments[0].due.to_string(), "2027-01-31");
+/// assert_eq!(payments[0].date.to_string(), "2027-02-01");
+/// # Ok::<(), dates_query::Error>(())
+/// ```
+pub fn schedule(start: impl Into<Period>, every: impl Into<Interval>, count: usize) -> Schedule {
+    DateQuery::default().schedule(start, every, count)
 }
 
 /// Use other weekend days, such as `["fri", "sat"]`. `"weekday"` becomes every other day.
