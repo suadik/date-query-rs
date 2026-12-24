@@ -1,7 +1,8 @@
 use jiff::civil::Date;
 
 use crate::error::Error;
-use crate::names::month_range;
+use crate::financial_year::Year;
+use crate::names::{month_number, part_of_year};
 
 /// The first and last date of a period.
 #[derive(Clone, Copy, Debug)]
@@ -22,45 +23,73 @@ impl Span {
 /// `"2020"`), a half-year (`"h1 2020"`), a quarter (`"q1 2020"`), a month (`"mar 2020"` or
 /// `"March 2020"`), a date (`"2020-03-10"`) or a [`Date`].
 #[derive(Clone, Debug)]
-pub struct Period(Result<Span, Error>);
+pub struct Period(Result<Parsed, Error>);
+
+#[derive(Clone, Debug)]
+enum Parsed {
+    /// A date or a named month, which are the same in every financial year.
+    Fixed(Span),
+    /// A year, a half-year or a quarter, whose dates depend on when the year starts.
+    PartOfYear {
+        text: String,
+        year: i16,
+        /// The first and last month, counted from 1 for the first month of the year.
+        months: (i8, i8),
+    },
+}
 
 impl Period {
-    pub(crate) fn span(self) -> Result<Span, Error> {
-        self.0
+    /// The first and last date. `financial_year` sets which months a year has.
+    pub(crate) fn span(self, financial_year: Year) -> Result<Span, Error> {
+        match self.0? {
+            Parsed::Fixed(span) => Ok(span),
+            Parsed::PartOfYear {
+                text,
+                year,
+                months: (first, last),
+            } => financial_year
+                .months(year, first, last)
+                .ok_or(Error::InvalidPeriod(text)),
+        }
     }
 
     /// The date, or `None` when this is a month, a year or not recognised.
     pub(crate) fn date(self) -> Option<Date> {
-        let span = self.0.ok()?;
-        (span.first == span.last).then_some(span.first)
+        match self.0.ok()? {
+            Parsed::Fixed(span) if span.first == span.last => Some(span.first),
+            _ => None,
+        }
     }
 }
 
-fn parse(text: &str) -> Option<Span> {
+/// The date that a caller passed.
+pub(crate) fn read_date(date: impl Into<Period>) -> Result<Date, Error> {
+    date.into().date().ok_or(Error::InvalidDate)
+}
+
+fn parse(text: &str) -> Option<Parsed> {
+    let part_of = |year, months| Parsed::PartOfYear {
+        text: text.to_owned(),
+        year,
+        months,
+    };
     let mut words = text.split_whitespace();
 
     match (words.next(), words.next(), words.next()) {
         (Some(word), None, None) if word.contains('-') => {
             let date = parse_date(word)?;
-            Some(Span {
+            Some(Parsed::Fixed(Span {
                 first: date,
                 last: date,
-            })
+            }))
         }
-        (Some(year), None, None) => {
+        (Some(year), None, None) => Some(part_of(parse_number(year, 4)?, (1, 12))),
+        (Some(name), Some(year), None) => {
             let year = parse_number(year, 4)?;
-            Some(Span {
-                first: Date::new(year, 1, 1).ok()?,
-                last: Date::new(year, 12, 31).ok()?,
-            })
-        }
-        (Some(month), Some(year), None) => {
-            let year = parse_number(year, 4)?;
-            let (first, last) = month_range(month)?;
-            Some(Span {
-                first: Date::new(year, first, 1).ok()?,
-                last: Date::new(year, last, 1).ok()?.last_of_month(),
-            })
+            match month_number(name) {
+                Some(month) => Year::CALENDAR.months(year, month, month).map(Parsed::Fixed),
+                None => part_of_year(name).map(|months| part_of(year, months)),
+            }
         }
         _ => None,
     }
@@ -111,10 +140,10 @@ impl From<i32> for Period {
 
 impl From<Date> for Period {
     fn from(date: Date) -> Self {
-        Self(Ok(Span {
+        Self(Ok(Parsed::Fixed(Span {
             first: date,
             last: date,
-        }))
+        })))
     }
 }
 
@@ -127,8 +156,11 @@ impl From<Date> for Period {
 pub struct Periods(Vec<Period>);
 
 impl Periods {
-    pub(crate) fn spans(self) -> Result<Vec<Span>, Error> {
-        self.0.into_iter().map(Period::span).collect()
+    pub(crate) fn spans(self, financial_year: Year) -> Result<Vec<Span>, Error> {
+        self.0
+            .into_iter()
+            .map(|period| period.span(financial_year))
+            .collect()
     }
 }
 

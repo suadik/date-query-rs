@@ -6,6 +6,7 @@ use jiff::civil::Date;
 
 use crate::days::DaySet;
 use crate::error::Error;
+use crate::financial_year::Year;
 use crate::period::{Period, Periods, Span};
 
 /// Turns the matching dates into the result of a query.
@@ -21,6 +22,7 @@ pub struct DayQuery<T>(Result<Search<T>, Error>);
 
 struct Search<T> {
     days: DaySet,
+    year: Year,
     exclusions: Vec<Span>,
     pick: Pick<T>,
 }
@@ -28,10 +30,12 @@ struct Search<T> {
 impl<T> DayQuery<T> {
     pub(crate) fn new(
         days: Result<DaySet, Error>,
+        year: Year,
         pick: impl Fn(&mut dyn Iterator<Item = Date>) -> T + Send + Sync + 'static,
     ) -> Self {
         Self(days.map(|days| Search {
             days,
+            year,
             exclusions: Vec::new(),
             pick: Arc::new(pick),
         }))
@@ -45,7 +49,7 @@ impl<T> DayQuery<T> {
     /// (`"mar 2020"`) or one date (`"2020-03-10"`).
     pub fn within(&self, period: impl Into<Period>) -> Result<T, Error> {
         let search = self.0.as_ref().map_err(Error::clone)?;
-        Ok(search.run(period.into().span()?))
+        Ok(search.run(period.into().span(search.year)?))
     }
 
     /// Start of the range, inclusive: a year (`2019`), a month (`"feb 2019"`) or a date
@@ -63,7 +67,7 @@ impl<T> DayQuery<T> {
     pub fn except(&self, periods: impl Into<Periods>) -> Self {
         let mut query = self.clone();
         if let Ok(search) = &mut query.0 {
-            match periods.into().spans() {
+            match periods.into().spans(search.year) {
                 Ok(spans) => search.exclusions.extend(spans),
                 Err(error) => return Self::invalid(error),
             }
@@ -93,6 +97,7 @@ impl<T> Clone for Search<T> {
     fn clone(&self) -> Self {
         Self {
             days: self.days,
+            year: self.year,
             exclusions: self.exclusions.clone(),
             pick: Arc::clone(&self.pick),
         }
@@ -105,6 +110,7 @@ impl<T> fmt::Debug for DayQuery<T> {
             Ok(search) => f
                 .debug_struct("DayQuery")
                 .field("days", &search.days)
+                .field("year", &search.year)
                 .field("exclusions", &search.exclusions)
                 .finish_non_exhaustive(),
             Err(error) => f.debug_tuple("DayQuery").field(error).finish(),
@@ -125,8 +131,8 @@ impl<T> RangeQuery<T> {
     /// (`"2020-03-10"`).
     pub fn to(self, end: impl Into<Period>) -> Result<T, Error> {
         let search = self.query.0?;
-        let start = self.start.span()?.first;
-        let end = end.into().span()?.last;
+        let start = self.start.span(search.year)?.first;
+        let end = end.into().span(search.year)?.last;
 
         if start > end {
             return Err(Error::InvalidRange { start, end });

@@ -1,9 +1,8 @@
 use jiff::civil::Date;
 
 use crate::calendar::{Calendar, Move, WorkingDay};
-use crate::days::DaySet;
 use crate::error::Error;
-use crate::period::{Period, Periods};
+use crate::period::{Period, Periods, read_date};
 use crate::repeat::{add_days, parse_amount};
 
 /// How long a customer has to pay an invoice. Make it with
@@ -24,12 +23,12 @@ struct Terms {
 }
 
 impl PaymentTerms {
-    pub(crate) fn new(terms: &str, weekend: DaySet) -> Self {
+    pub(crate) fn new(terms: &str, calendar: Calendar) -> Self {
         let terms = parse_terms(terms)
             .map(|(days, from_month_end)| Terms {
                 days,
                 from_month_end,
-                calendar: Calendar::new(weekend),
+                calendar,
                 move_to: None,
             })
             .ok_or_else(|| Error::InvalidTerms(terms.to_owned()));
@@ -62,7 +61,7 @@ impl PaymentTerms {
     /// The date to pay an invoice by, from the date on the invoice.
     pub fn due_date(&self, invoice_date: impl Into<Period>) -> Result<Date, Error> {
         let terms = self.0.as_ref().map_err(Error::clone)?;
-        let invoice_date = invoice_date.into().date().ok_or(Error::InvalidDate)?;
+        let invoice_date = read_date(invoice_date)?;
         let from = if terms.from_month_end {
             invoice_date.last_of_month()
         } else {

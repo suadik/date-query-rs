@@ -36,9 +36,14 @@ pub(crate) fn day_number(text: &str) -> Option<i8> {
     position(&DAYS, text)
 }
 
-/// The numbers of the first and last month (1 = January) in a month name, a quarter (`"q1"`) or a
-/// half-year (`"h1"`).
-pub(crate) fn month_range(text: &str) -> Option<(i8, i8)> {
+/// The number of a month (1 = January).
+pub(crate) fn month_number(text: &str) -> Option<i8> {
+    position(&MONTHS, text).map(|index| index + 1)
+}
+
+/// The numbers of the first and last month in a quarter (`"q1"`) or a half-year (`"h1"`), counted
+/// from the start of the year.
+pub(crate) fn part_of_year(text: &str) -> Option<(i8, i8)> {
     match text.to_ascii_lowercase().as_str() {
         "q1" => Some((1, 3)),
         "q2" => Some((4, 6)),
@@ -46,6 +51,6 @@ pub(crate) fn month_range(text: &str) -> Option<(i8, i8)> {
         "q4" => Some((10, 12)),
         "h1" => Some((1, 6)),
         "h2" => Some((7, 12)),
-        name => position(&MONTHS, name).map(|index| (index + 1, index + 1)),
+        _ => None,
     }
 }

@@ -54,7 +54,20 @@ let friday = dq::last("fri").within("q1 2027")?;    // 2027-03-26
 let mondays = dq::count("mon").within("h1 2027")?;  // 26
 ```
 
-Quarters and half-years follow the calendar, so `q1` is January to March.
+Quarters and half-years follow the calendar, so `q1` is January to March, unless you use a financial year.
+
+**A financial year**
+
+```rust
+let finance = dq::financial_year("april", dq::NamedAfter::Start)?;
+
+let friday = finance.last("fri").within("q1 2027")?;   // 2027-06-25
+let fridays = finance.count("fri").within(2027)?;      // 53, from April 2027 to March 2028
+```
+
+Years, half-years and quarters then start in that month, also in `.except()` and `.holidays()`. Named months, such as `"mar 2027"`, stay in their calendar year.
+
+Use `NamedAfter::End` when 2027 is the year that ends in 2027, such as July 2026 to June 2027.
 
 **First, last or nth date**
 
@@ -183,6 +196,23 @@ for period in &periods {
 // 2027-03-15 to 2027-04-14, 31 days
 ```
 
+To charge for part of a period, use `.share_from()` when a customer joins and `.share_to()` when they leave:
+
+```rust
+let monthly = dq::billing_periods("2027-01-01", "month", 3);
+
+let joined = monthly.share_from("2027-01-22")?;   // 10 of 31 days
+let charge = 50.0 * joined.share();               // 16.129...
+
+let left = monthly.share_to("2027-02-07")?;       // 7 of 28 days
+let charge = 50.0 * left.share();                 // 12.5
+```
+
+- The date you pass counts as a day used, so `.share_to()` takes the customer's last day.
+- `.share_between()` takes both dates, for a customer who joins and leaves in the same period.
+- `.share()` is not rounded. Round the charge, not the share.
+- A date outside the periods returns an error.
+
 # Invoice due dates
 
 Set your payment terms once, then ask for the due date of each invoice.
@@ -235,6 +265,8 @@ Anything else returns an `Error` that says what is wrong.
 - `dq.schedule({ start, every, count })` is `dq::schedule(start, every, count)`, and its `day` option is `.day(31)`.
 - Its `on` option is `.on("last fri")`.
 - `dq.billingPeriods({ start, every, count })` is `dq::billing_periods(start, every, count)`.
+- `.share({ from })` is `.share_from(date)`, `.share({ to })` is `.share_to(date)`, and with both it is `.share_between(from, to)`. In the result, `share` is a method, `share()`.
+- `dq.financialYear({ startsIn, namedAfter })` is `dq::financial_year(starts_in, named_after)`, and always needs both.
 - `dq.paymentTerms(terms).dueDate(date)` is `dq::payment_terms(terms).due_date(date)`.
 - `.moveTo('next working day')` is `.move_to(WorkingDay::Next)`, and with `sameMonth` it is `.move_within_month(WorkingDay::Next)`.
 - `.toCalendar({ title, reminder, id })` is `.to_calendar(title)`, or `.to_calendar(CalendarEvent::new(title).reminder(1).id(id))`.

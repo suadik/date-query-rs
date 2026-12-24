@@ -1,10 +1,9 @@
 use jiff::civil::Date;
 
 use crate::calendar::{Calendar, Move, WorkingDay};
-use crate::days::DaySet;
 use crate::error::Error;
 use crate::ics::CalendarEvent;
-use crate::period::{Period, Periods};
+use crate::period::{Period, Periods, read_date};
 use crate::repeat::{Interval, Repeat};
 
 /// One date of a schedule.
@@ -51,8 +50,8 @@ struct Plan {
 }
 
 impl Schedule {
-    pub(crate) fn new(start: Period, every: Interval, count: usize, weekend: DaySet) -> Self {
-        Self(Plan::new(start, every, count, weekend))
+    pub(crate) fn new(start: Period, every: Interval, count: usize, calendar: Calendar) -> Self {
+        Self(Plan::new(start, every, count, calendar))
     }
 
     /// Repeat on this day of the month, from 1 to 31, when the schedule starts in a month too
@@ -133,7 +132,7 @@ impl Schedule {
     /// ```
     pub fn next(&self, date: impl Into<Period>) -> Result<Option<ScheduledDate>, Error> {
         let plan = self.plan()?;
-        let after = date.into().date().ok_or(Error::InvalidDate)?;
+        let after = read_date(date)?;
         // Moving dates never changes their order, so the first match is the next one.
         plan.dates()
             .find(
@@ -181,7 +180,12 @@ impl Schedule {
 }
 
 impl Plan {
-    fn new(start: Period, every: Interval, count: usize, weekend: DaySet) -> Result<Self, Error> {
+    fn new(
+        start: Period,
+        every: Interval,
+        count: usize,
+        calendar: Calendar,
+    ) -> Result<Self, Error> {
         let repeat = Repeat::new(start, every)?;
         if count == 0 {
             return Err(Error::InvalidCount);
@@ -190,7 +194,7 @@ impl Plan {
         Ok(Self {
             repeat,
             count,
-            calendar: Calendar::new(weekend),
+            calendar,
             days_off: DaysOff::Keep,
         })
     }

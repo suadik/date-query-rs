@@ -1,9 +1,8 @@
 use jiff::civil::Date;
 
 use crate::calendar::{Calendar, WorkingDay};
-use crate::days::DaySet;
 use crate::error::Error;
-use crate::period::{Period, Periods};
+use crate::period::{Period, Periods, read_date};
 
 /// Counts in working days, which leave out weekends and any holidays you add. Make one with
 /// [`working_days`](crate::working_days()).
@@ -14,8 +13,8 @@ use crate::period::{Period, Periods};
 pub struct WorkingDays(Result<Calendar, Error>);
 
 impl WorkingDays {
-    pub(crate) fn new(weekend: DaySet) -> Self {
-        Self(Ok(Calendar::new(weekend)))
+    pub(crate) fn new(calendar: Calendar) -> Self {
+        Self(Ok(calendar))
     }
 
     /// Add holidays. Whole months, quarters and years work too.
@@ -70,8 +69,4 @@ impl WorkingDays {
     fn calendar(&self) -> Result<&Calendar, Error> {
         self.0.as_ref().map_err(Error::clone)
     }
-}
-
-fn read_date(date: impl Into<Period>) -> Result<Date, Error> {
-    date.into().date().ok_or(Error::InvalidDate)
 }
