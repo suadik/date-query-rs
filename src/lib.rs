@@ -55,7 +55,24 @@
 //! # Ok::<(), dq::Error>(())
 //! ```
 //!
-//! Quarters and half-years follow the calendar, so `q1` is January to March.
+//! Quarters and half-years follow the calendar, so `q1` is January to March, unless you use a financial year.
+//!
+//! **A financial year**
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! let finance = dq::financial_year("april", dq::NamedAfter::Start)?;
+//!
+//! let friday = finance.last("fri").within("q1 2027")?;   // 2027-06-25
+//! let fridays = finance.count("fri").within(2027)?;      // 53, from April 2027 to March 2028
+//! # assert_eq!(friday.unwrap().to_string(), "2027-06-25");
+//! # assert_eq!(fridays, 53);
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
+//! Years, half-years and quarters then start in that month, also in `.except()` and `.holidays()`. Named months, such as `"mar 2027"`, stay in their calendar year.
+//!
+//! Use `NamedAfter::End` when 2027 is the year that ends in 2027, such as July 2026 to June 2027.
 //!
 //! **First, last or nth date**
 //!
@@ -219,6 +236,28 @@
 //! # Ok::<(), dq::Error>(())
 //! ```
 //!
+//! To charge for part of a period, use `.share_from()` when a customer joins and `.share_to()` when they leave:
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! let monthly = dq::billing_periods("2027-01-01", "month", 3);
+//!
+//! let joined = monthly.share_from("2027-01-22")?;   // 10 of 31 days
+//! let charge = 50.0 * joined.share();               // 16.129...
+//!
+//! let left = monthly.share_to("2027-02-07")?;       // 7 of 28 days
+//! let charge = 50.0 * left.share();                 // 12.5
+//! # assert_eq!((joined.days, joined.of), (10, 31));
+//! # assert_eq!((left.days, left.of), (7, 28));
+//! # assert_eq!(charge, 12.5);
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
+//! - The date you pass counts as a day used, so `.share_to()` takes the customer's last day.
+//! - `.share_between()` takes both dates, for a customer who joins and leaves in the same period.
+//! - `.share()` is not rounded. Round the charge, not the share.
+//! - A date outside the periods returns an error.
+//!
 //! # Invoice due dates
 //!
 //! Set your payment terms once, then ask for the due date of each invoice.
@@ -278,6 +317,7 @@ mod billing_periods;
 mod calendar;
 mod days;
 mod error;
+mod financial_year;
 mod ics;
 mod names;
 mod payment_terms;
@@ -287,10 +327,11 @@ mod repeat;
 mod schedule;
 mod working_days;
 
-pub use billing_periods::{BillingPeriod, BillingPeriods};
+pub use billing_periods::{BillingPeriod, BillingPeriods, PeriodShare};
 pub use calendar::WorkingDay;
 pub use days::Days;
 pub use error::Error;
+pub use financial_year::NamedAfter;
 pub use ics::CalendarEvent;
 pub use jiff::civil::Date;
 pub use payment_terms::PaymentTerms;
@@ -300,20 +341,25 @@ pub use repeat::Interval;
 pub use schedule::{Schedule, ScheduledDate};
 pub use working_days::WorkingDays;
 
+use calendar::Calendar;
 use days::{DEFAULT_WEEKEND, DaySet};
+use financial_year::Year;
 
-/// Starts queries, schedules and the other calculations with chosen weekend days. Make one with [`with_weekend`].
+/// Starts queries, schedules and the other calculations with chosen weekend days or a financial
+/// year. Make one with [`with_weekend`] or [`financial_year`].
 ///
-/// The default uses Saturday and Sunday, the same as the functions of this crate.
+/// The default uses Saturday and Sunday, and years that start in January, the same as the functions of this crate.
 #[derive(Clone, Copy, Debug)]
 pub struct DateQuery {
     weekend: DaySet,
+    year: Year,
 }
 
 impl Default for DateQuery {
     fn default() -> Self {
         Self {
             weekend: DEFAULT_WEEKEND,
+            year: Year::CALENDAR,
         }
     }
 }
@@ -360,11 +406,12 @@ impl DateQuery {
         every: impl Into<Interval>,
         count: usize,
     ) -> Schedule {
-        Schedule::new(start.into(), every.into(), count, self.weekend)
+        Schedule::new(start.into(), every.into(), count, self.calendar())
     }
 
     /// Split time into billing periods, such as a month each. Finish with
-    /// [`list`](BillingPeriods::list).
+    /// [`list`](BillingPeriods::list), or [`share_from`](BillingPeriods::share_from) and the methods
+    /// like it.
     ///
     /// `start` is the first day, `every` is how long each period is and `count` is how many to
     /// return. The weekend makes no difference to them.
@@ -380,12 +427,28 @@ impl DateQuery {
     /// Work out when invoices are due, from `"30 days"` or `"30 days from month end"`. Finish with
     /// [`due_date`](PaymentTerms::due_date).
     pub fn payment_terms(&self, terms: impl AsRef<str>) -> PaymentTerms {
-        PaymentTerms::new(terms.as_ref(), self.weekend)
+        PaymentTerms::new(terms.as_ref(), self.calendar())
     }
 
     /// Count forward or back in working days, which leave out weekends and any holidays you add.
     pub fn working_days(&self) -> WorkingDays {
-        WorkingDays::new(self.weekend)
+        WorkingDays::new(self.calendar())
+    }
+
+    /// Make a copy that uses other weekend days, as [`with_weekend`] does.
+    pub fn with_weekend(&self, days: impl Into<Days>) -> Result<Self, Error> {
+        let weekend = days.into().resolve_weekend()?;
+        Ok(Self { weekend, ..*self })
+    }
+
+    /// Make a copy whose years start in another month, as [`financial_year`] does.
+    pub fn financial_year(
+        &self,
+        starts_in: impl AsRef<str>,
+        named_after: NamedAfter,
+    ) -> Result<Self, Error> {
+        let year = Year::new(starts_in.as_ref(), named_after)?;
+        Ok(Self { year, ..*self })
     }
 
     fn query<T>(
@@ -393,7 +456,11 @@ impl DateQuery {
         days: impl Into<Days>,
         pick: impl Fn(&mut dyn Iterator<Item = Date>) -> T + Send + Sync + 'static,
     ) -> DayQuery<T> {
-        DayQuery::new(days.into().resolve(self.weekend), pick)
+        DayQuery::new(days.into().resolve(self.weekend), self.year, pick)
+    }
+
+    fn calendar(&self) -> Calendar {
+        Calendar::new(self.weekend, self.year)
     }
 }
 
@@ -452,7 +519,8 @@ pub fn schedule(start: impl Into<Period>, every: impl Into<Interval>, count: usi
 }
 
 /// Split time into billing periods, such as a month each. Finish with
-/// [`list`](BillingPeriods::list).
+/// [`list`](BillingPeriods::list), or [`share_from`](BillingPeriods::share_from) and the methods
+/// like it.
 ///
 /// `start` is the first day, `every` is how long each period is and `count` is how many to return.
 ///
@@ -503,6 +571,28 @@ pub fn working_days() -> WorkingDays {
 /// # Ok::<(), dates_query::Error>(())
 /// ```
 pub fn with_weekend(days: impl Into<Days>) -> Result<DateQuery, Error> {
-    let weekend = days.into().resolve_weekend()?;
-    Ok(DateQuery { weekend })
+    DateQuery::default().with_weekend(days)
+}
+
+/// Start years, half-years and quarters in another month, so that `"q1 2027"` can be April to
+/// June. Named months, such as `"mar 2027"`, stay in their calendar year.
+///
+/// `starts_in` is the month, and the year starts on its first day. `named_after` says whether 2027
+/// is the year that starts or ends in 2027.
+///
+/// Returns an error when the month is not recognised.
+///
+/// ```
+/// use dates_query::NamedAfter;
+///
+/// let finance = dates_query::financial_year("april", NamedAfter::Start)?;
+/// let friday = finance.last("fri").within("q1 2027")?;
+/// assert_eq!(friday.unwrap().to_string(), "2027-06-25");
+/// # Ok::<(), dates_query::Error>(())
+/// ```
+pub fn financial_year(
+    starts_in: impl AsRef<str>,
+    named_after: NamedAfter,
+) -> Result<DateQuery, Error> {
+    DateQuery::default().financial_year(starts_in, named_after)
 }

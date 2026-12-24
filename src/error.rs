@@ -10,12 +10,14 @@ pub enum Error {
     BillingPeriodOutOfRange,
     /// A schedule was given both a day of the month and a day of the week to repeat on.
     DayAndWeekday,
+    /// The date to work out a share for is not in any of the billing periods.
+    DateOutsidePeriods(Date),
     /// The due date is outside the years 0000 to 9999.
     DueDateOutOfRange,
     /// The count of a schedule or of billing periods is 0.
     InvalidCount,
-    /// The date to count from, to find the next date after, or on an invoice, is not a date that
-    /// exists.
+    /// The date to count from, to find the next date after, to work out a share from, or on an
+    /// invoice, is not a date that exists.
     InvalidDate,
     /// The text is not a day of the week, `"weekday"` or `"weekend"`.
     InvalidDay(String),
@@ -25,6 +27,8 @@ pub enum Error {
     InvalidId,
     /// The text is not an interval, such as `"month"` or `"2 weeks"`.
     InvalidInterval(String),
+    /// The text is not a month, such as `"apr"` or `"April"`.
+    InvalidMonth(String),
     /// `nth` was given 0. It counts from 1.
     InvalidNth,
     /// The text is not a year, a half-year, a quarter, a month or a date that exists.
@@ -50,6 +54,8 @@ pub enum Error {
     NoWorkingDayInMonth(Date),
     /// The schedule goes outside the years 0000 to 9999. One that skips every date does too.
     ScheduleOutOfRange,
+    /// The first and last day of a share are in different billing periods.
+    ShareAcrossPeriods,
     /// The schedule starts on another day of the month than the one it should repeat on.
     StartNotOnDay {
         /// The first date of the schedule.
@@ -72,6 +78,10 @@ impl fmt::Display for Error {
                 f.write_str("billing periods go outside the years 0000 to 9999")
             }
             Self::DayAndWeekday => f.write_str("use day or on, not both"),
+            Self::DateOutsidePeriods(date) => write!(
+                f,
+                "{date} is not in these billing periods, check start and count"
+            ),
             Self::DueDateOutOfRange => {
                 f.write_str("due date goes outside the years 0000 to 9999")
             }
@@ -90,6 +100,10 @@ impl fmt::Display for Error {
             Self::InvalidInterval(interval) => write!(
                 f,
                 r#"invalid interval {interval:?}, use one such as "month" or "2 weeks""#
+            ),
+            Self::InvalidMonth(month) => write!(
+                f,
+                r#"invalid month {month:?}, use a name such as "apr" or "April""#
             ),
             Self::InvalidNth => f.write_str("n should be 1 or more"),
             Self::InvalidPeriod(period) => write!(
@@ -121,6 +135,9 @@ impl fmt::Display for Error {
             Self::ScheduleOutOfRange => f.write_str(
                 "schedule goes outside the years 0000 to 9999, check that it can land on a working day",
             ),
+            Self::ShareAcrossPeriods => {
+                f.write_str("from and to should be in the same billing period")
+            }
             Self::StartNotOnDay { start, day } => write!(
                 f,
                 "start {start} should fall on day {day}, or on the last day of a shorter month"

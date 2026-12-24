@@ -1,5 +1,5 @@
 use dates_query as dq;
-use dq::{BillingPeriods, Date, Error, PaymentTerms, Schedule, WorkingDay};
+use dq::{BillingPeriods, Date, Error, PaymentTerms, PeriodShare, Schedule, WorkingDay};
 
 const DAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -345,5 +345,89 @@ fn rejects_invalid_payment_terms() {
             .move_to(WorkingDay::Next)
             .due_date("9998-12-31"),
         out_of_range
+    );
+}
+
+#[test]
+fn works_out_the_share_of_a_billing_period_that_is_used() {
+    let days = |share: Result<PeriodShare, Error>| share.map(|share| (share.days, share.of));
+    let monthly = dq::billing_periods("2027-01-01", "month", 3);
+
+    assert_eq!(days(monthly.share_from("2027-01-22")), Ok((10, 31)));
+    assert_eq!(days(monthly.share_to(date("2027-02-07"))), Ok((7, 28)));
+    assert_eq!(monthly.share_to("2027-02-07").unwrap().share(), 0.25);
+    assert_eq!(
+        monthly.share_from("2027-01-22").unwrap().share(),
+        10.0 / 31.0
+    );
+    assert_eq!(
+        days(monthly.share_between("2027-03-10", "2027-03-10")),
+        Ok((1, 31))
+    );
+    assert_eq!(days(monthly.share_from("2027-01-01")), Ok((31, 31)));
+    assert_eq!(days(monthly.share_to("2027-03-31")), Ok((31, 31)));
+
+    let from_the_31st = dq::billing_periods("2027-01-31", "month", 2);
+    assert_eq!(days(from_the_31st.share_from("2027-02-27")), Ok((1, 28)));
+    assert_eq!(days(from_the_31st.share_to("2027-02-28")), Ok((1, 31)));
+}
+
+#[test]
+fn shares_match_the_days_in_each_period() {
+    for every in ["week", "month", "3 months", "year"] {
+        let periods = dq::billing_periods("2027-01-31", every, 4);
+        for period in periods.list().unwrap() {
+            let mut day = period.start;
+            for used in 1..=period.days {
+                let to = periods.share_to(day).unwrap();
+                assert_eq!((to.days, to.of), (used, period.days));
+                let from = periods.share_from(day).unwrap();
+                assert_eq!((from.days, from.of), (period.days - used + 1, period.days));
+                assert_eq!(periods.share_between(period.start, day), Ok(to));
+                assert_eq!(periods.share_between(day, period.end), Ok(from));
+                day = day.tomorrow().unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn rejects_a_share_of_days_outside_one_period() {
+    let periods = dq::billing_periods("2027-01-15", "month", 2);
+
+    for text in ["2027-01-14", "2027-03-15"] {
+        let error = Error::DateOutsidePeriods(date(text));
+        assert_eq!(periods.share_from(text), Err(error.clone()));
+        assert_eq!(periods.share_to(text), Err(error.clone()));
+        assert_eq!(periods.share_between(text, text), Err(error));
+    }
+    for (from, to) in [("2027-01-20", "2027-02-15"), ("2027-03-14", "2027-03-15")] {
+        assert_eq!(
+            periods.share_between(from, to),
+            Err(Error::ShareAcrossPeriods)
+        );
+    }
+    assert_eq!(
+        periods.share_between("2027-01-20", "2027-01-19"),
+        Err(Error::InvalidRange {
+            start: date("2027-01-20"),
+            end: date("2027-01-19"),
+        })
+    );
+    assert_eq!(periods.share_from("jan 2027"), Err(Error::InvalidDate));
+    assert_eq!(periods.share_to("2027-02-30"), Err(Error::InvalidDate));
+
+    // Mistakes in the periods come first.
+    assert_eq!(
+        dq::billing_periods("2027-01-15", "month", 0).share_from("2027-01-20"),
+        Err(Error::InvalidCount)
+    );
+    assert_eq!(
+        dq::billing_periods("2027-01-15", "fortnight", 1).share_from("2027-01-20"),
+        Err(Error::InvalidInterval("fortnight".into()))
+    );
+    assert_eq!(
+        Error::DateOutsidePeriods(date("2027-01-14")).to_string(),
+        "2027-01-14 is not in these billing periods, check start and count"
     );
 }
