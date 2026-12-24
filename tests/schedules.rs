@@ -24,13 +24,13 @@ fn row(due: &str, date: &str, moved: bool) -> (String, String, bool) {
 }
 
 #[test]
-fn moves_loan_payments_to_the_next_working_day() {
-    let loan = dq::schedule("2027-01-31", "month", 6)
+fn moves_installments_to_the_next_working_day() {
+    let installments = dq::schedule("2027-01-31", "month", 6)
         .holidays(["2027-05-31"])
         .move_to(WorkingDay::Next);
 
     assert_eq!(
-        rows(&loan),
+        rows(&installments),
         [
             row("2027-01-31", "2027-02-01", true),
             row("2027-02-28", "2027-03-01", true),
@@ -44,10 +44,10 @@ fn moves_loan_payments_to_the_next_working_day() {
 
 #[test]
 fn leaves_dates_where_they_fall_until_told_to_move_or_skip_them() {
-    let loan = dq::schedule("2027-01-31", "month", 2).holidays("2027-02-28");
+    let installments = dq::schedule("2027-01-31", "month", 2).holidays("2027-02-28");
 
     assert_eq!(
-        rows(&loan),
+        rows(&installments),
         [
             row("2027-01-31", "2027-01-31", false),
             row("2027-02-28", "2027-02-28", false),

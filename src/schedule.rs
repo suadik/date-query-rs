@@ -3,6 +3,7 @@ use jiff::civil::Date;
 use crate::calendar::{Calendar, Move, WorkingDay};
 use crate::days::DaySet;
 use crate::error::Error;
+use crate::ics::CalendarEvent;
 use crate::period::{Period, Periods};
 use crate::repeat::{Interval, Repeat};
 
@@ -32,12 +33,13 @@ enum DaysOff {
     SkipHolidays,
 }
 
-/// A date that repeats. Finish it with [`list`](Self::list).
+/// A date that repeats. Finish it with [`list`](Self::list), [`next`](Self::next) or
+/// [`to_calendar`](Self::to_calendar).
 ///
 /// Each step makes a new schedule and doesn't change the original. Invalid input to an earlier
-/// step, such as a misspelled interval, is returned as an error by `list`.
+/// step, such as a misspelled interval, is returned as an error by the one that finishes it.
 #[derive(Clone, Debug)]
-#[must_use = "a schedule does nothing until `list` is called"]
+#[must_use = "a schedule does nothing until `list`, `next` or `to_calendar` is called"]
 pub struct Schedule(Result<Plan, Error>);
 
 #[derive(Clone, Debug)]
@@ -118,8 +120,49 @@ impl Schedule {
 
     /// Every date in the schedule.
     pub fn list(&self) -> Result<Vec<ScheduledDate>, Error> {
-        let plan = self.0.as_ref().map_err(Error::clone)?;
+        self.plan()?.dates().collect()
+    }
+
+    /// The first date to use that is after a date, or `None` when the schedule has ended by then.
+    ///
+    /// ```
+    /// let payments = dates_query::schedule("2027-01-31", "month", 12);
+    /// let next = payments.next("2027-05-10")?;
+    /// assert_eq!(next.unwrap().date.to_string(), "2027-05-31");
+    /// # Ok::<(), dates_query::Error>(())
+    /// ```
+    pub fn next(&self, date: impl Into<Period>) -> Result<Option<ScheduledDate>, Error> {
+        let plan = self.plan()?;
+        let after = date.into().date().ok_or(Error::InvalidDate)?;
+        // Moving dates never changes their order, so the first match is the next one.
         plan.dates()
+            .find(
+                |scheduled| !matches!(scheduled, Ok(ScheduledDate { date, .. }) if *date <= after),
+            )
+            .transpose()
+    }
+
+    /// Every date as the text of an .ics file, which calendar apps can open. Each is an all-day
+    /// event.
+    ///
+    /// Pass the title of the events, where `{n}` becomes the number of the event and `{count}` how
+    /// many there are. Pass a [`CalendarEvent`] to add a reminder or an id.
+    ///
+    /// The file says when it was made, so this reads the system clock.
+    ///
+    /// ```
+    /// let file = dates_query::schedule("2027-01-31", "month", 3)
+    ///     .move_to(dates_query::WorkingDay::Next)
+    ///     .to_calendar("Installment {n} of {count}")?;
+    /// assert!(file.contains("DTSTART;VALUE=DATE:20270201\r\nSUMMARY:Installment 1 of 3\r\n"));
+    /// # Ok::<(), dates_query::Error>(())
+    /// ```
+    pub fn to_calendar(&self, event: impl Into<CalendarEvent>) -> Result<String, Error> {
+        event.into().format(&self.list()?)
+    }
+
+    fn plan(&self) -> Result<&Plan, Error> {
+        self.0.as_ref().map_err(Error::clone)
     }
 
     fn on_days_off(&self, days_off: DaysOff) -> Self {
@@ -152,18 +195,16 @@ impl Plan {
         })
     }
 
-    fn dates(&self) -> Result<Vec<ScheduledDate>, Error> {
-        let mut dates = Vec::new();
-        let mut index = 0;
-
-        while dates.len() < self.count {
-            let due = self.repeat.date(index).ok_or(Error::ScheduleOutOfRange)?;
-            if let Some(date) = self.adjust(due)? {
-                dates.push(ScheduledDate { due, date });
-            }
-            index += 1;
-        }
-        Ok(dates)
+    /// Works out the dates one at a time, in order.
+    fn dates(&self) -> impl Iterator<Item = Result<ScheduledDate, Error>> {
+        (0..)
+            .map(|index| {
+                let due = self.repeat.date(index).ok_or(Error::ScheduleOutOfRange)?;
+                let date = self.adjust(due)?;
+                Ok(date.map(|date| ScheduledDate { due, date }))
+            })
+            .filter_map(Result::transpose)
+            .take(self.count)
     }
 
     /// The date to use for a due date, or `None` to skip it.

@@ -103,7 +103,7 @@ assert_eq!(working_days, 21);
 
 # Schedules
 
-Repeat a date for loan repayments, payroll or subscriptions, and choose what happens on weekends and holidays. Give the first date, how often it repeats and how many dates you want.
+Repeat a date for installments, payroll or subscriptions, and choose what happens on weekends and holidays. Give the first date, how often it repeats and how many dates you want.
 
 ```rust
 use dq::WorkingDay;
@@ -135,6 +135,38 @@ let paydays = dq::schedule("2027-01-01", "month", 3).on("last fri").list()?;
 ```
 
 `.on()` takes `first`, `second`, `third`, `fourth` or `last`, then a day, `weekday` or `weekend`. The schedule begins on the first such day that is not before its start.
+
+To find the next payment, use `.next()`. It returns the first one after a date, or `None` when the schedule has ended:
+
+```rust
+let payments = dq::schedule("2027-01-31", "month", 12).move_to(WorkingDay::Next);
+
+payments.next("2027-02-10")?;   // due 2027-02-28, moved to 2027-03-01
+```
+
+# Calendar files
+
+Save a schedule as an `.ics` file, which opens in Google Calendar, Outlook and Apple Calendar. Each date is an all-day event.
+
+```rust
+let file = dq::schedule("2027-01-31", "month", 3)
+    .move_to(WorkingDay::Next)
+    .to_calendar("Installment {n} of {count}")?;
+
+std::fs::write("installments.ics", file)?;
+```
+
+To add a reminder or your own id, pass a `CalendarEvent`:
+
+```rust
+let event = dq::CalendarEvent::new("Installment {n} of {count}")
+    .reminder(1)          // 1 day before, at 9 in the morning
+    .id("order-1042");    // tells the events of each schedule apart
+```
+
+- Give each schedule its own id when several go in one calendar. Otherwise a calendar can take two with the same title and dates for one.
+- Some calendar apps ignore reminders in files you import.
+- The file is a snapshot. If the schedule changes, make a new one.
 
 # Billing periods
 
@@ -205,9 +237,10 @@ Anything else returns an `Error` that says what is wrong.
 - `dq.billingPeriods({ start, every, count })` is `dq::billing_periods(start, every, count)`.
 - `dq.paymentTerms(terms).dueDate(date)` is `dq::payment_terms(terms).due_date(date)`.
 - `.moveTo('next working day')` is `.move_to(WorkingDay::Next)`, and with `sameMonth` it is `.move_within_month(WorkingDay::Next)`.
+- `.toCalendar({ title, reminder, id })` is `.to_calendar(title)`, or `.to_calendar(CalendarEvent::new(title).reminder(1).id(id))`.
 - `moved` is a method, `moved()`.
 - `.isWorkingDay()` is `.is_working_day()`, and an invalid working-day holiday is returned as an error by the method that takes a date.
-- Invalid input to a schedule, billing periods or payment terms is returned as an error by `.list()` or `.due_date()`, instead of thrown by the step that has it.
+- Invalid input to a schedule, billing periods or payment terms is returned as an error by the step that finishes it, such as `.list()` or `.due_date()`, instead of thrown by the step that has it.
 
 # Development
 
