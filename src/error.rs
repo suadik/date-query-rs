@@ -14,12 +14,15 @@ pub enum Error {
     DueDateOutOfRange,
     /// The count of a schedule or of billing periods is 0.
     InvalidCount,
-    /// The date to count from, or the date on an invoice, is not a date that exists.
+    /// The date to count from, to find the next date after, or on an invoice, is not a date that
+    /// exists.
     InvalidDate,
     /// The text is not a day of the week, `"weekday"` or `"weekend"`.
     InvalidDay(String),
     /// The day of the month is not from 1 to 31.
     InvalidDayOfMonth(u8),
+    /// The id for the events of a calendar file is blank.
+    InvalidId,
     /// The text is not an interval, such as `"month"` or `"2 weeks"`.
     InvalidInterval(String),
     /// `nth` was given 0. It counts from 1.
@@ -37,6 +40,8 @@ pub enum Error {
     InvalidStart,
     /// The text is not payment terms, such as `"30 days"` or `"30 days from month end"`.
     InvalidTerms(String),
+    /// The title for the events of a calendar file is blank.
+    InvalidTitle,
     /// The text is not a day of the week in a month, such as `"last fri"` or `"2nd tue"`.
     InvalidWeekday(String),
     /// The weekend is empty or takes up the whole week.
@@ -81,6 +86,7 @@ impl fmt::Display for Error {
             Self::InvalidDayOfMonth(day) => {
                 write!(f, "invalid day of the month {day}, use a number from 1 to 31")
             }
+            Self::InvalidId => f.write_str(r#"id should be text such as "order-1042""#),
             Self::InvalidInterval(interval) => write!(
                 f,
                 r#"invalid interval {interval:?}, use one such as "month" or "2 weeks""#
@@ -101,6 +107,7 @@ impl fmt::Display for Error {
                 f,
                 r#"invalid terms {terms:?}, use "30 days" or "30 days from month end""#
             ),
+            Self::InvalidTitle => f.write_str("title should be the text to show on each event"),
             Self::InvalidWeekday(weekday) => write!(
                 f,
                 r#"invalid day {weekday:?}, use "first", "second", "third", "fourth" or "last" and a day, such as "last fri""#
