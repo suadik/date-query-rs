@@ -3,6 +3,7 @@ use jiff::civil::Date;
 use crate::error::Error;
 use crate::financial_year::Year;
 use crate::names::{month_number, part_of_year};
+use crate::yearly_date::YearlyDate;
 
 /// The first and last date of a period.
 #[derive(Clone, Copy, Debug)]
@@ -17,11 +18,31 @@ impl Span {
     }
 }
 
+/// Dates to avoid.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Exclusion {
+    Span(Span),
+    Yearly(YearlyDate),
+}
+
+impl Exclusion {
+    pub(crate) fn matches(self, date: Date) -> bool {
+        match self {
+            Self::Span(span) => span.contains(date),
+            Self::Yearly(yearly) => yearly.matches(date),
+        }
+    }
+}
+
 /// A year, a half-year, a quarter, a month or a single date.
 ///
 /// You don't need to make this type yourself, because the queries accept a year (`2020` or
 /// `"2020"`), a half-year (`"h1 2020"`), a quarter (`"q1 2020"`), a month (`"mar 2020"` or
 /// `"March 2020"`), a date (`"2020-03-10"`) or a [`Date`].
+///
+/// To leave out dates or add holidays, you can also use a day that comes back every year
+/// (`"25 dec"`), or `"maundy thursday"`, `"good friday"`, `"easter sunday"`, `"easter monday"`,
+/// `"ascension day"`, `"whit monday"` or `"corpus christi"`.
 #[derive(Clone, Debug)]
 pub struct Period(Result<Parsed, Error>);
 
@@ -36,10 +57,12 @@ enum Parsed {
         /// The first and last month, counted from 1 for the first month of the year.
         months: (i8, i8),
     },
+    /// A day that comes back every year, which only works as a date to avoid.
+    Yearly { text: String, date: YearlyDate },
 }
 
 impl Period {
-    /// The first and last date. `financial_year` sets which months a year has.
+    /// The first and last date. `financial_year` sets when years, half-years and quarters start.
     pub(crate) fn span(self, financial_year: Year) -> Result<Span, Error> {
         match self.0? {
             Parsed::Fixed(span) => Ok(span),
@@ -50,6 +73,15 @@ impl Period {
             } => financial_year
                 .months(year, first, last)
                 .ok_or(Error::InvalidPeriod(text)),
+            Parsed::Yearly { text, .. } => Err(Error::InvalidPeriod(text)),
+        }
+    }
+
+    /// The dates that this stands for when it is left out or is a holiday.
+    fn exclusion(self, financial_year: Year) -> Result<Exclusion, Error> {
+        match self.0 {
+            Ok(Parsed::Yearly { date, .. }) => Ok(Exclusion::Yearly(date)),
+            _ => self.span(financial_year).map(Exclusion::Span),
         }
     }
 
@@ -68,6 +100,13 @@ pub(crate) fn read_date(date: impl Into<Period>) -> Result<Date, Error> {
 }
 
 fn parse(text: &str) -> Option<Parsed> {
+    if let Some(date) = YearlyDate::parse(text) {
+        return Some(Parsed::Yearly {
+            text: text.to_owned(),
+            date,
+        });
+    }
+
     let part_of = |year, months| Parsed::PartOfYear {
         text: text.to_owned(),
         year,
@@ -156,10 +195,10 @@ impl From<Date> for Period {
 pub struct Periods(Vec<Period>);
 
 impl Periods {
-    pub(crate) fn spans(self, financial_year: Year) -> Result<Vec<Span>, Error> {
+    pub(crate) fn exclusions(self, financial_year: Year) -> Result<Vec<Exclusion>, Error> {
         self.0
             .into_iter()
-            .map(|period| period.span(financial_year))
+            .map(|period| period.exclusion(financial_year))
             .collect()
     }
 }

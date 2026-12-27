@@ -69,6 +69,14 @@ Years, half-years and quarters then start in that month, also in `.except()` and
 
 Use `NamedAfter::End` when 2027 is the year that ends in 2027, such as July 2026 to June 2027.
 
+For a year that starts on another day, such as the UK tax year, give the day:
+
+```rust
+let uk = dq::financial_year("6 april", dq::NamedAfter::Start)?;
+
+let friday = uk.last("fri").within("q1 2027")?;   // 2027-07-02, in 6 April to 5 July
+```
+
 **First, last or nth date**
 
 ```rust
@@ -113,6 +121,19 @@ assert_eq!(working_days, 21);
 ```
 
 `except` works with every query and also accepts months, quarters, half-years and years.
+
+**Holidays that come back every year**
+
+```rust
+let holidays = ["25 dec", "1 jan", "good friday", "easter monday"];
+
+let weekdays = dq::count("weekday").except(holidays).within(2027)?;         // 258
+let next = dq::working_days().holidays(holidays).next("2027-03-25")?;       // 2027-03-30
+```
+
+Leave out the year to repeat a day every year. Holidays that move with Easter work by name: `"maundy thursday"`, `"good friday"`, `"easter sunday"`, `"easter monday"`, `"ascension day"`, `"whit monday"` and `"corpus christi"`. They follow the Western date of Easter, not the Orthodox one.
+
+These work in `.except()` and everywhere you add `.holidays()`. A holiday that falls on a weekend is not moved to a weekday, so add the replacement day yourself if your country has one.
 
 # Schedules
 
@@ -253,6 +274,7 @@ Counting starts on the day after the date you pass. Working days use the weekend
 | Quarter | `"q1 2020"`, `"Q4 2020"` |
 | Month | `"mar 2020"`, `"Mar 2020"`, `"March 2020"` |
 | Date | `"2020-03-10"`, or a `Date` |
+| Yearly holiday, only in `.except()` and `.holidays()` | `"25 dec"`, `"25 December"`, `"good friday"` |
 
 Anything else returns an `Error` that says what is wrong.
 

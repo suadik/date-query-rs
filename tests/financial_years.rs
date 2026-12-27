@@ -1,6 +1,8 @@
 use dates_query as dq;
 use dq::{Date, DateQuery, Error, NamedAfter};
 
+const EVERY_DAY: [&str; 2] = ["weekday", "weekend"];
+
 fn date(text: &str) -> Date {
     text.parse().unwrap()
 }
@@ -10,12 +12,16 @@ fn april() -> DateQuery {
 }
 
 /// The first and last date of 2027.
-fn year(starts_in: &str, named_after: NamedAfter) -> (Date, Date) {
-    let finance = dq::financial_year(starts_in, named_after).unwrap();
-    let every_day = ["weekday", "weekend"];
+fn year(start: &str, named_after: NamedAfter) -> (Date, Date) {
+    let finance = dq::financial_year(start, named_after).unwrap();
+    limits(&finance, "2027")
+}
+
+/// The first and last date of a period.
+fn limits(finance: &DateQuery, period: &str) -> (Date, Date) {
     (
-        finance.first(every_day).within(2027).unwrap().unwrap(),
-        finance.last(every_day).within(2027).unwrap().unwrap(),
+        finance.first(EVERY_DAY).within(period).unwrap().unwrap(),
+        finance.last(EVERY_DAY).within(period).unwrap().unwrap(),
     )
 }
 
@@ -67,6 +73,58 @@ fn is_named_after_the_year_it_starts_or_ends_in() {
         assert_eq!(year(name, NamedAfter::Start), from(2027));
         let start = if month == 1 { 2027 } else { 2026 };
         assert_eq!(year(name, NamedAfter::End), from(start));
+    }
+}
+
+#[test]
+fn starts_on_any_day() {
+    let uk = dq::financial_year("6 april", NamedAfter::Start).unwrap();
+    let dates = |first, last| (date(first), date(last));
+
+    for (period, first, last) in [
+        ("2027", "2027-04-06", "2028-04-05"),
+        ("q1 2027", "2027-04-06", "2027-07-05"),
+        ("q2 2027", "2027-07-06", "2027-10-05"),
+        ("q3 2027", "2027-10-06", "2028-01-05"),
+        ("q4 2027", "2028-01-06", "2028-04-05"),
+        ("h2 2027", "2027-10-06", "2028-04-05"),
+        ("apr 2027", "2027-04-01", "2027-04-30"),
+    ] {
+        assert_eq!(limits(&uk, period), dates(first, last));
+    }
+    assert_eq!(
+        uk.last("fri").within("q1 2027"),
+        Ok(Some(date("2027-07-02")))
+    );
+    assert_eq!(
+        uk.working_days().holidays("q1 2027").next("2027-04-05"),
+        Ok(date("2027-07-06"))
+    );
+
+    let end = NamedAfter::End;
+    assert_eq!(year("6 April", end), dates("2026-04-06", "2027-04-05"));
+    assert_eq!(year("2 jan", end), dates("2026-01-02", "2027-01-01"));
+    assert_eq!(year("1 jan", end), dates("2027-01-01", "2027-12-31"));
+    assert_eq!(year("01 july", end), year("july", end));
+}
+
+#[test]
+fn covers_every_day_once_in_its_quarters() {
+    for day in dq::all(EVERY_DAY).within(2027).unwrap() {
+        let start = day.strftime("%-d %b").to_string();
+        let finance = dq::financial_year(&start, NamedAfter::Start).unwrap();
+        let every_day = finance.all(EVERY_DAY);
+        let dates = |periods: &[&str]| -> Vec<Date> {
+            let dates = periods.iter().map(|period| every_day.within(*period));
+            dates.flat_map(Result::unwrap).collect()
+        };
+
+        let year = dates(&["2027"]);
+        assert_eq!(year[0], day);
+        let next = day.with().year(2028).build().unwrap();
+        assert_eq!(year[year.len() - 1], next.yesterday().unwrap());
+        assert_eq!(dates(&["q1 2027", "q2 2027", "q3 2027", "q4 2027"]), year);
+        assert_eq!(dates(&["h1 2027", "h2 2027"]), year);
     }
 }
 
@@ -137,11 +195,29 @@ fn rejects_years_outside_the_calendar() {
         start.working_days().holidays(9999).next("2027-01-01"),
         Err(invalid("9999"))
     );
+
+    let uk = dq::financial_year("6 april", NamedAfter::Start).unwrap();
+    assert_eq!(uk.count("fri").within("q3 9999"), Err(invalid("q3 9999")));
+    assert_eq!(
+        uk.last(EVERY_DAY).within("q2 9999"),
+        Ok(Some(date("9999-10-05")))
+    );
 }
 
 #[test]
 fn rejects_an_invalid_month() {
-    for month in ["", "q1", "4", "aprl", "april 2027"] {
+    for month in [
+        "",
+        "q1",
+        "4",
+        "aprl",
+        "april 2027",
+        "31 april",
+        "29 feb",
+        "0 april",
+        "april 6",
+        "6 april 2027",
+    ] {
         assert_eq!(
             dq::financial_year(month, NamedAfter::Start).err(),
             Some(Error::InvalidMonth(month.into()))
@@ -149,6 +225,6 @@ fn rejects_an_invalid_month() {
     }
     assert_eq!(
         Error::InvalidMonth("aprl".into()).to_string(),
-        r#"invalid month "aprl", use a name such as "apr" or "April""#
+        r#"invalid month "aprl", use a name such as "apr" or "April", or a day such as "6 april""#
     );
 }

@@ -3,14 +3,14 @@ use jiff::civil::Date;
 use crate::days::DaySet;
 use crate::error::Error;
 use crate::financial_year::Year;
-use crate::period::{Periods, Span};
+use crate::period::{Exclusion, Periods};
 
 /// Which dates are days off: the weekend and any holidays.
 #[derive(Clone, Debug)]
 pub(crate) struct Calendar {
     weekend: DaySet,
     year: Year,
-    holidays: Vec<Span>,
+    holidays: Vec<Exclusion>,
 }
 
 impl Calendar {
@@ -23,7 +23,7 @@ impl Calendar {
     }
 
     pub(crate) fn add_holidays(&mut self, periods: Periods) -> Result<(), Error> {
-        self.holidays.extend(periods.spans(self.year)?);
+        self.holidays.extend(periods.exclusions(self.year)?);
         Ok(())
     }
 
@@ -36,7 +36,7 @@ impl Calendar {
     }
 
     pub(crate) fn is_holiday(&self, date: Date) -> bool {
-        self.holidays.iter().any(|span| span.contains(date))
+        self.holidays.iter().any(|holiday| holiday.matches(date))
     }
 }
 
