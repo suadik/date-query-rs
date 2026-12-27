@@ -27,7 +27,8 @@ pub enum Error {
     InvalidId,
     /// The text is not an interval, such as `"month"` or `"2 weeks"`.
     InvalidInterval(String),
-    /// The text is not a month, such as `"apr"` or `"April"`.
+    /// The start of a financial year is not a month, such as `"apr"` or `"April"`, or a day that
+    /// every year has, such as `"6 april"`.
     InvalidMonth(String),
     /// `nth` was given 0. It counts from 1.
     InvalidNth,
@@ -103,7 +104,7 @@ impl fmt::Display for Error {
             ),
             Self::InvalidMonth(month) => write!(
                 f,
-                r#"invalid month {month:?}, use a name such as "apr" or "April""#
+                r#"invalid month {month:?}, use a name such as "apr" or "April", or a day such as "6 april""#
             ),
             Self::InvalidNth => f.write_str("n should be 1 or more"),
             Self::InvalidPeriod(period) => write!(

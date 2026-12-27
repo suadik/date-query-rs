@@ -17,7 +17,8 @@ impl WorkingDays {
         Self(Ok(calendar))
     }
 
-    /// Add holidays. Whole months, quarters and years work too.
+    /// Add holidays, such as `"2026-12-25"`. Use `"25 dec"` or `"good friday"` for one that comes
+    /// back every year. Whole months, quarters and years work too.
     ///
     /// This makes a new value and doesn't change the original.
     #[must_use = "this makes a new value and doesn't change the original"]

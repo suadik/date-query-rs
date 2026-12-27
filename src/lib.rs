@@ -74,6 +74,17 @@
 //!
 //! Use `NamedAfter::End` when 2027 is the year that ends in 2027, such as July 2026 to June 2027.
 //!
+//! For a year that starts on another day, such as the UK tax year, give the day:
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! let uk = dq::financial_year("6 april", dq::NamedAfter::Start)?;
+//!
+//! let friday = uk.last("fri").within("q1 2027")?;   // 2027-07-02, in 6 April to 5 July
+//! # assert_eq!(friday.unwrap().to_string(), "2027-07-02");
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
 //! **First, last or nth date**
 //!
 //! ```rust
@@ -132,6 +143,23 @@
 //! ```
 //!
 //! `except` works with every query and also accepts months, quarters, half-years and years.
+//!
+//! **Holidays that come back every year**
+//!
+//! ```rust
+//! # use dates_query as dq;
+//! let holidays = ["25 dec", "1 jan", "good friday", "easter monday"];
+//!
+//! let weekdays = dq::count("weekday").except(holidays).within(2027)?;         // 258
+//! let next = dq::working_days().holidays(holidays).next("2027-03-25")?;       // 2027-03-30
+//! # assert_eq!(weekdays, 258);
+//! # assert_eq!(next.to_string(), "2027-03-30");
+//! # Ok::<(), dq::Error>(())
+//! ```
+//!
+//! Leave out the year to repeat a day every year. Holidays that move with Easter work by name: `"maundy thursday"`, `"good friday"`, `"easter sunday"`, `"easter monday"`, `"ascension day"`, `"whit monday"` and `"corpus christi"`. They follow the Western date of Easter, not the Orthodox one.
+//!
+//! These work in `.except()` and everywhere you add `.holidays()`. A holiday that falls on a weekend is not moved to a weekday, so add the replacement day yourself if your country has one.
 //!
 //! # Schedules
 //!
@@ -308,6 +336,7 @@
 //! | Quarter | `"q1 2020"`, `"Q4 2020"` |
 //! | Month | `"mar 2020"`, `"Mar 2020"`, `"March 2020"` |
 //! | Date | `"2020-03-10"`, or a `Date` |
+//! | Yearly holiday, only in `.except()` and `.holidays()` | `"25 dec"`, `"25 December"`, `"good friday"` |
 //!
 //! Anything else returns an `Error` that says what is wrong.
 
@@ -326,6 +355,7 @@ mod query;
 mod repeat;
 mod schedule;
 mod working_days;
+mod yearly_date;
 
 pub use billing_periods::{BillingPeriod, BillingPeriods, PeriodShare};
 pub use calendar::WorkingDay;
@@ -441,13 +471,14 @@ impl DateQuery {
         Ok(Self { weekend, ..*self })
     }
 
-    /// Make a copy whose years start in another month, as [`financial_year`] does.
+    /// Make a copy whose years start in another month or on another day, as [`financial_year`]
+    /// does.
     pub fn financial_year(
         &self,
-        starts_in: impl AsRef<str>,
+        start: impl AsRef<str>,
         named_after: NamedAfter,
     ) -> Result<Self, Error> {
-        let year = Year::new(starts_in.as_ref(), named_after)?;
+        let year = Year::new(start.as_ref(), named_after)?;
         Ok(Self { year, ..*self })
     }
 
@@ -577,10 +608,11 @@ pub fn with_weekend(days: impl Into<Days>) -> Result<DateQuery, Error> {
 /// Start years, half-years and quarters in another month, so that `"q1 2027"` can be April to
 /// June. Named months, such as `"mar 2027"`, stay in their calendar year.
 ///
-/// `starts_in` is the month, and the year starts on its first day. `named_after` says whether 2027
-/// is the year that starts or ends in 2027.
+/// `start` is a month, for a year that starts on its first day, or a day such as `"6 april"`.
+/// Quarters and half-years then start on the same day of a month, or on the last day of a shorter
+/// month. `named_after` says whether 2027 is the year that starts or ends in 2027.
 ///
-/// Returns an error when the month is not recognised.
+/// Returns an error when the start is not recognised, or is 29 February.
 ///
 /// ```
 /// use dates_query::NamedAfter;
@@ -590,9 +622,6 @@ pub fn with_weekend(days: impl Into<Days>) -> Result<DateQuery, Error> {
 /// assert_eq!(friday.unwrap().to_string(), "2027-06-25");
 /// # Ok::<(), dates_query::Error>(())
 /// ```
-pub fn financial_year(
-    starts_in: impl AsRef<str>,
-    named_after: NamedAfter,
-) -> Result<DateQuery, Error> {
-    DateQuery::default().financial_year(starts_in, named_after)
+pub fn financial_year(start: impl AsRef<str>, named_after: NamedAfter) -> Result<DateQuery, Error> {
+    DateQuery::default().financial_year(start, named_after)
 }

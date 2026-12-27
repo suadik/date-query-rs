@@ -83,7 +83,8 @@ impl Schedule {
         })
     }
 
-    /// Add holidays. Whole months and years work too. They matter once the schedule moves or
+    /// Add holidays, such as `"2026-12-25"`. Use `"25 dec"` or `"good friday"` for one that comes
+    /// back every year. Whole months and years work too. They matter once the schedule moves or
     /// skips dates.
     pub fn holidays(&self, periods: impl Into<Periods>) -> Self {
         self.change(|plan| plan.calendar.add_holidays(periods.into()))

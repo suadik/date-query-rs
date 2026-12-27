@@ -7,7 +7,7 @@ use jiff::civil::Date;
 use crate::days::DaySet;
 use crate::error::Error;
 use crate::financial_year::Year;
-use crate::period::{Period, Periods, Span};
+use crate::period::{Exclusion, Period, Periods, Span};
 
 /// Turns the matching dates into the result of a query.
 type Pick<T> = Arc<dyn Fn(&mut dyn Iterator<Item = Date>) -> T + Send + Sync>;
@@ -23,7 +23,7 @@ pub struct DayQuery<T>(Result<Search<T>, Error>);
 struct Search<T> {
     days: DaySet,
     year: Year,
-    exclusions: Vec<Span>,
+    exclusions: Vec<Exclusion>,
     pick: Pick<T>,
 }
 
@@ -61,14 +61,15 @@ impl<T> DayQuery<T> {
         }
     }
 
-    /// Leave out dates, such as holidays. Whole months and years can be left out too.
+    /// Leave out dates, such as holidays. Use `"25 dec"` or `"good friday"` for one that comes back
+    /// every year. Whole months and years can be left out too.
     ///
     /// This makes a new query and doesn't change the original.
     pub fn except(&self, periods: impl Into<Periods>) -> Self {
         let mut query = self.clone();
         if let Ok(search) = &mut query.0 {
-            match periods.into().spans(search.year) {
-                Ok(spans) => search.exclusions.extend(spans),
+            match periods.into().exclusions(search.year) {
+                Ok(exclusions) => search.exclusions.extend(exclusions),
                 Err(error) => return Self::invalid(error),
             }
         }
@@ -81,7 +82,12 @@ impl<T> Search<T> {
         let mut dates = iter::successors(Some(span.first), |date| date.tomorrow().ok())
             .take_while(|date| *date <= span.last)
             .filter(|date| self.days.contains(*date))
-            .filter(|date| !self.exclusions.iter().any(|span| span.contains(*date)));
+            .filter(|date| {
+                !self
+                    .exclusions
+                    .iter()
+                    .any(|exclusion| exclusion.matches(*date))
+            });
         (self.pick)(&mut dates)
     }
 }
